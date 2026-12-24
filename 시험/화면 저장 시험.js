@@ -700,7 +700,7 @@ const tests = {
     scripts.forEach((s, i) => { let e = null; try { new vm.Script(s); } catch (err) { e = err.message; } check('문법 ' + (i + 1), !e, e); });
     let e = null; try { new vm.Script(scripts.join('\n;\n')); } catch (err) { e = err.message; } check('함께 놓아도 이름이 겹치지 않음', !e, e);
     const names = ['StorageRules', 'STORAGE_RULE_VERSION', 'StorageQueue'];
-    check('본문에서 같은 이름을 만들지 않음', !new RegExp('\\b(' + names.join('|') + ')\\b').test(scripts[1]));
+    check('본문에서 같은 이름을 만들지 않음', !new RegExp('\\b(?:const|let|var|function|class)\\s+(' + names.join('|') + ')\\b|(?:^|[^.\\w])(' + names.join('|') + ')\\s*=[^=]').test(scripts[1]));
     const touched = [], trap = new Proxy({}, { get(_, k) { touched.push(k); return () => null; } });
     const box = vm.createContext({ localStorage: trap, navigator: trap, document: trap, fetch: () => touched.push('fetch') }), before = Object.keys(box);
     new vm.Script(scripts[0]).runInContext(box);

@@ -810,6 +810,9 @@
     <div id="search-results"></div>
   </div>
 
+  <!-- 저장 상태 한 줄. 알릴 것이 있을 때만 보입니다(renderSaveStatus). 창이 아니므로 뒤로가기 처리에 등록하지 않습니다. -->
+  <div id="save-status" onclick="tapSaveStatus()" style="display:none; padding:6px 14px; font-size:12px; font-weight:600; background:var(--surface2); border-bottom:1px solid var(--border); flex-shrink:0; cursor:pointer;"></div>
+
   <div class="owner-filter-bar" style="display:flex; gap:6px; padding:6px 14px; background:var(--surface); border-bottom:1px solid var(--border); flex-shrink:0; overflow-x:auto;">
     <div class="legend-chip" id="owner-all" onclick="setOwnerFilter('all')" style="border-color:var(--text2); color:var(--text2);">
       <span class="legend-dot" style="background:var(--text2)"></span>전체
@@ -1076,7 +1079,7 @@
     <div class="setting-row">
       <div class="setting-info">
         <div class="setting-title">데이터 가져오기</div>
-        <div class="setting-desc">전체 고객사 데이터를 JSON 파일로 복원</div>
+        <div class="setting-desc">JSON 파일에 있는 고객사와 분류를 추가하거나 갱신</div>
       </div>
       <label for="import-file" class="action-btn secondary" style="padding:8px 12px; font-size:12px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;">가져오기</label>
       <input type="file" id="import-file" accept=".json" style="display:none" onchange="importData(event)">
@@ -1264,6 +1267,33 @@
     <button class="action-btn secondary" style="flex:1; padding:10px;" onclick="genericConfirmCancel()">취소</button>
     <button class="action-btn danger" style="flex:1; padding:10px;" onclick="genericConfirmOk()">확인</button>
   </div>
+</div>
+
+<!-- 자료 파일 가져오기 전 확인 창 -->
+<div id="import-confirm-backdrop" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.4); z-index:900;"></div>
+<div id="import-confirm-popup" style="display:none; position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:901; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:20px; width:320px; max-width:calc(100vw - 40px); font-size:13px; line-height:1.6;">
+  <div style="font-size:15px; font-weight:700; margin-bottom:10px;">파일 내용으로 갱신할까요?</div>
+  <div id="import-confirm-added" style="font-weight:600;"></div>
+  <div id="import-confirm-names" style="max-height:30vh; overflow-y:auto; margin:4px 0; padding:0 10px; background:var(--surface2); border-radius:var(--radius-sm); overflow-wrap:anywhere;"></div>
+  <div id="import-confirm-warning" style="color:var(--danger); margin-bottom:6px;">이전에 삭제하거나 병합한 고객사가 섞여 있는지 확인해주세요.</div>
+  <div id="import-confirm-counts"></div>
+  <div style="font-size:12px; color:var(--text2); margin-top:8px;">파일에 없는 고객사 · 주소 · 이력 · 분류는 그대로 둡니다.</div>
+  <div style="display:flex; gap:8px; margin-top:16px;">
+    <button class="action-btn secondary" style="flex:1; padding:10px;" onclick="cancelImport()">취소</button>
+    <button class="action-btn primary" style="flex:1; padding:10px;" onclick="confirmImport()">가져오기</button>
+  </div>
+</div>
+
+<!-- 자료 파일 가져오기에서 건너뛴 항목 -->
+<div id="skipped-items-backdrop" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.4); z-index:900;"></div>
+<div id="skipped-items-popup" style="display:none; position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:901; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:20px; width:320px; max-width:calc(100vw - 40px); font-size:13px; line-height:1.5;">
+  <div style="font-size:15px; font-weight:700; margin-bottom:6px;">건너뛴 항목</div>
+  <div style="font-size:12px; color:var(--text2); margin-bottom:8px;">가져오기에서 다음 항목은 추가하지 않았습니다.</div>
+  <div style="display:flex; gap:8px; font-size:11px; font-weight:600; color:var(--text2); border-bottom:1px solid var(--border); padding-bottom:4px;">
+    <span style="flex:1.2;">고객사명</span><span style="flex:1.4;">항목</span><span style="flex:1;">사유</span>
+  </div>
+  <div id="skipped-items-list" style="max-height:40vh; overflow-y:auto; overflow-wrap:anywhere;"></div>
+  <button class="action-btn primary" style="width:100%; margin-top:14px; padding:10px;" onclick="confirmSkippedItems()">확인</button>
 </div>
 
 <!-- 이름 중복 선택 팝업 (신규 고객사 등록 시 이름이 겹치는 경우) -->
@@ -3176,20 +3206,6 @@ const GOOGLE_CLIENT_ID = '110059101361-123fl3hr468polbh9thlud980jrv1vbo.apps.goo
 // 여기에 걸어서, 한 번도 인증된 적 없는 기기에서는 캐시 화면조차 열리지 않게 한다.
 const AUTH_OK_KEY = 'coway_auth_ok_v1';
 
-// 세션 도중 재인증이 필요해졌을 때 데이터 요청이 로그인을 기다리는 상한(밀리초).
-// callSheet 의 첫 요청과 재시도가 반드시 같은 값을 써야 한다 - 한쪽만 상한이 없으면
-// 사용자가 로그인 화면을 방치했을 때 그 요청이 영원히 끝나지 않아 진행중 플래그가 잠긴다.
-// (앱 시작 시의 ensureSignedIn 은 이 상한과 무관하게 로그인을 마칠 때까지 기다린다.)
-const AUTH_WAIT_MS = 90000;
-
-const DEFAULT_CATEGORIES = [
-  { id: 'c1', name: '계약 중', color: '#4C88F5' },    // 파랑 (카카오맵 기본 핀 색상)
-  { id: 'c2', name: '잠재 고객', color: '#16a34a' },  // 초록
-  { id: 'c3', name: '재계약 예정', color: '#ca8a04' }, // 황금색
-  { id: 'c4', name: '휴면', color: '#64748b' },        // 회색
-  { id: 'c5', name: '대기업', color: '#dc2626' },      // 빨강
-];
-
 const UNCATEGORIZED_ID = 'cuc';
 const UNCATEGORIZED_NAME = '미분류';
 const UNCATEGORIZED_COLOR = '#9ca3af';
@@ -3202,6 +3218,8 @@ function ensureUncategorized() {
 }
 
 const REMIND_KEY = 'coway_remind_days_v1';
+// 아래 자리들과 위의 STORAGE_KEY · CAT_KEY 는 이전 화면이 자료를 두던 곳입니다. 지금은 쓰지 않으며, 앱을 시작할 때
+// 남아 있는 자료를 보관 자리로 옮기는 데만 씁니다(OLD_STORAGE_KEYS).
 const ROUTE_HIST_KEY = 'coway_route_history_v1';
 const TRASH_KEY = 'coway_trash_v1';
 const MANUAL_FOLDER_KEY = 'coway_manual_folders_v1';
@@ -3210,54 +3228,10 @@ const DELETED_ROUTE_HIST_KEY = 'coway_deleted_route_hist_v1';
 const DELETED_FOLDER_IDS_KEY = 'coway_deleted_folder_ids_v1';
 const PURGED_TRASH_IDS_KEY = 'coway_purged_trash_ids_v1';
 
-function loadDeletedIds() {
-  try { return JSON.parse(localStorage.getItem(DELETED_IDS_KEY) || '[]'); } catch { return []; }
-}
-function markDeleted(id) {
-  const ids = loadDeletedIds();
-  if (!ids.includes(id)) ids.push(id);
-  // 너무 길어지지 않게 최근 500개만 유지
-  const trimmed = ids.slice(-500);
-  localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(trimmed));
-}
-function markManyDeleted(ids) {
-  const existing = loadDeletedIds();
-  ids.forEach(id => { if (!existing.includes(id)) existing.push(id); });
-  localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(existing.slice(-500)));
-}
-
-function loadDeletedRouteHistIds() {
-  try { return JSON.parse(localStorage.getItem(DELETED_ROUTE_HIST_KEY) || '[]'); } catch { return []; }
-}
-function markRouteHistDeleted(id) {
-  const ids = loadDeletedRouteHistIds();
-  if (!ids.includes(id)) ids.push(id);
-  localStorage.setItem(DELETED_ROUTE_HIST_KEY, JSON.stringify(ids.slice(-100)));
-}
-function loadDeletedFolderIds() {
-  try { return JSON.parse(localStorage.getItem(DELETED_FOLDER_IDS_KEY) || '[]'); } catch { return []; }
-}
-function markFolderDeleted(id) {
-  const ids = loadDeletedFolderIds();
-  if (!ids.includes(id)) ids.push(id);
-  localStorage.setItem(DELETED_FOLDER_IDS_KEY, JSON.stringify(ids.slice(-200)));
-}
-function unmarkDeleted(id) {
-  const ids = loadDeletedIds().filter(x => x !== id);
-  localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(ids));
-}
-
-// 휴지통에서 "완전삭제"된 항목의 tombstone. trash[] 자체에는 삭제 기록이 없어서
-// 완전삭제 직후 다른 세션이 저장한 원격의 옛 trash 데이터가 병합되며 되살아나는 문제 방지용
-// (markDeleted/markFolderDeleted/markRouteHistDeleted와 동일한 패턴, mergeAndSaveToSheet에서 사용).
-function loadPurgedTrashIds() {
-  try { return JSON.parse(localStorage.getItem(PURGED_TRASH_IDS_KEY) || '[]'); } catch { return []; }
-}
-function markTrashPurged(id) {
-  const ids = loadPurgedTrashIds();
-  if (!ids.includes(id)) ids.push(id);
-  localStorage.setItem(PURGED_TRASH_IDS_KEY, JSON.stringify(ids.slice(-200)));
-}
+const OLD_STORAGE_KEYS = [
+  STORAGE_KEY, CAT_KEY, ROUTE_HIST_KEY, TRASH_KEY, MANUAL_FOLDER_KEY,
+  DELETED_IDS_KEY, DELETED_ROUTE_HIST_KEY, DELETED_FOLDER_IDS_KEY, PURGED_TRASH_IDS_KEY
+];
 
 const PALETTE = [
   '#ff0000', // 빨강
@@ -3304,47 +3278,40 @@ let GHOST_MARKER_IMAGE = null; // 병합 핀의 업체 수 보정용 투명 마�
 // 줌 레벨이 이 값 이상(더 축소된 상태)이면 클러스터링 적용 - 숫자가 클수록 더 축소된 상태
 const CLUSTER_MIN_LEVEL = 9;
 
-// 주소별 독립 컨택이력/연락처를 지원하기 위해, 모든 주소에 안정적인 고유 id를 부여한다.
-// 이미 id가 있으면 건드리지 않고, 없는(과거 데이터) 경우에만 새로 부여한다.
-// 로그/연락처의 addressId가 비어있으면(과거 데이터 포함) "공용"으로 취급하므로
-// 별도의 데이터 이전(migration) 로직 없이 이 함수 하나로 호환된다.
-function ensureAddressIds() {
-  let changed = false;
-  customers.forEach(c => {
-    (c.addresses || []).forEach(a => {
-      if (!a.id) { a.id = 'addr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7); changed = true; }
-    });
+// 이전 담당자 목록(contacts)을 주소의 담당자로 옮깁니다. 고객사 하나에 대해, 휴지통에서 복원할 때와 자료 파일에서
+// 가져올 때만 씁니다. 불러온 자료에는 쓰지 않습니다(사용자가 실행하지 않은 변경이 생깁니다).
+// - 담당자 이름이 적힌 주소가 하나도 없을 때만, addressId 의 주소(없으면 첫 주소)로 옮깁니다.
+// - 옮긴 항목만 목록에서 빼고, 옮기지 못한 항목은 남깁니다. 이미 주소에 같은 내용이 있으면 옮긴 것으로 봅니다.
+function moveContactsToAddresses(c) {
+  const list = Array.isArray(c.contacts) ? c.contacts : [];
+  const addrs = c.addresses || [];
+  const canMove = !addrs.some(a => a.contactName);
+  const left = list.filter(ct => {
+    if (!ct || (!ct.name && !ct.phone)) return false;
+    const name = ct.name || '', phone = ct.phone || '';
+    if (addrs.some(a => (a.contactName || '') === name && (a.contactPhone || '') === phone)) return false;
+    if (!canMove) return true;
+    const target = addrs.find(a => a.id === ct.addressId) || addrs[0];
+    if (!target || target.contactName || target.contactPhone) return true;
+    target.contactName = name;
+    target.contactPhone = phone;
+    return false;
   });
-  return changed;
+  if (left.length) c.contacts = left; else delete c.contacts;
 }
 
-// v5.00 마이그레이션: 기존 contacts[] → 주소 블록 contactName/contactPhone으로 이전
-// - addressId가 있는 담당자 → 해당 주소로 이동
-// - addressId 없는 담당자(공용) → 첫 번째 주소로 이동
-function migrateContactsToAddresses() {
-  let changed = false;
-  customers.forEach(c => {
-    if (!c.contacts || c.contacts.length === 0) return;
-    // 이미 마이그레이션된 고객사는 건너뜀 (주소에 contactName이 하나라도 있으면)
-    const alreadyMigrated = (c.addresses || []).some(a => a.contactName);
-    if (alreadyMigrated) { c.contacts = []; changed = true; return; }
-    const addrs = c.addresses || [];
-    c.contacts.forEach(ct => {
-      if (!ct.name && !ct.phone) return;
-      let targetAddr = null;
-      if (ct.addressId) {
-        targetAddr = addrs.find(a => a.id === ct.addressId);
-      }
-      if (!targetAddr) targetAddr = addrs[0]; // 공용 or 못찾으면 첫 번째 주소로
-      if (targetAddr) {
-        if (!targetAddr.contactName) targetAddr.contactName = ct.name || '';
-        if (!targetAddr.contactPhone) targetAddr.contactPhone = ct.phone || '';
-      }
-      changed = true;
-    });
-    c.contacts = []; // 이전 완료 후 비움
-  });
-  return changed;
+// 고객사의 대표 좌표를 주소에서 다시 구합니다. 주소에 좌표가 하나도 없는 이전 고객사는 주소를 바꾸거나 빼지 않았을
+// 때만(moved 가 거짓) 원래 좌표를 유지합니다.
+function updateRepresentativePoint(c, moved) {
+  const p = StorageRules.representativePoint(c.addresses || [], moved ? null : { 'x:lat': c.lat, 'x:lng': c.lng });
+  c.lat = p.lat;
+  c.lng = p.lng;
+}
+
+// HTML 속성이나 본문에 글자 그대로 넣을 때 씁니다.
+function escapeHtml(v) {
+  return String(v === undefined || v === null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 // ==================== GOOGLE 인증 ====================
@@ -3352,12 +3319,20 @@ function migrateContactsToAddresses() {
 // 토큰은 메모리에만 두고(localStorage에 저장하지 않는다) 만료(약 1시간)되면 다시 받아온다.
 let idToken = null;
 let idTokenExp = 0;        // epoch 초
-let authEmail = '';
-let offlineMode = false;   // 오프라인으로 계속하기를 선택한 상태
-let offlineSaveNotified = false;
+let tokenEmail = '';       // 위 토큰의 계정
+let approvedEmail = readApprovedEmail(); // 이 창에서 서버가 마지막으로 승인한 계정. 저장 대기는 이 계정으로 기록합니다
+let offlineMode = false;   // 오프라인으로 계속하기를 선택한 상태. 로그인하면 풀립니다
 let gisInited = false;
 let authDone = null;       // ensureSignedIn 의 대기를 푸는 resolve
 let authPending = null;    // 진행 중인 로그인 대기. 동시에 여러 곳에서 불려도 하나만 띄운다
+
+// 처음 값은 이 브라우저에서 마지막으로 승인된 계정입니다. 그 뒤로는 다시 읽지 않습니다. 다른 창에서 계정을 바꿔도
+// 이 창의 계정은 그대로여야 하기 때문입니다.
+function readApprovedEmail() {
+  try { return String(JSON.parse(localStorage.getItem(AUTH_OK_KEY)).email || '').toLowerCase(); } catch (e) { return ''; }
+}
+
+function dropToken() { idToken = null; idTokenExp = 0; tokenEmail = ''; }
 
 function parseJwt(token) {
   try {
@@ -3393,9 +3368,15 @@ function hideAuthScreen() {
   ['auth-retry-btn', 'auth-offline-btn', 'auth-switch-btn'].forEach(id => showAuthBtn(id, false));
 }
 
-// 이 브라우저에서 승인된 계정으로 로그인한 적이 있고 캐시가 남아 있을 때만 오프라인을 허용한다.
+// 이 브라우저에서 승인된 계정으로 로그인한 적이 있고, 표시할 자료(받은 자료나 저장 대기 목록)가 있을 때만 오프라인을
+// 허용합니다. 이전 화면의 보관 자료와 저장하지 못한 내용은 화면에 표시되지 않으므로 세지 않습니다.
 function canUseOffline() {
-  return !!localStorage.getItem(AUTH_OK_KEY) && !!localStorage.getItem(STORAGE_KEY);
+  if (!localStorage.getItem(AUTH_OK_KEY)) return false;
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i) || '';
+    if (key === StorageQueue.PREFIX + 'received' || key.indexOf(StorageQueue.PREFIX + 'list_') === 0) return true;
+  }
+  return false;
 }
 function offerOfflineIfPossible() {
   if (canUseOffline()) showAuthBtn('auth-offline-btn', true);
@@ -3449,9 +3430,7 @@ async function onGoogleCredential(response) {
     return;
   }
 
-  idToken = token;
-  idTokenExp = payload.exp || 0;
-  authEmail = (payload.email || '').toLowerCase();
+  const email = (payload.email || '').toLowerCase();
 
   setAuthMsg('');
   ['auth-retry-btn', 'auth-offline-btn', 'auth-switch-btn'].forEach(id => showAuthBtn(id, false));
@@ -3459,14 +3438,22 @@ async function onGoogleCredential(response) {
   const res = await postSheet('ping', {}, token, 15000);
 
   if (res && res.ok) {
-    localStorage.setItem(AUTH_OK_KEY, JSON.stringify({ email: authEmail, at: new Date().toISOString() }));
+    // 승인된 뒤에만 토큰과 계정을 바꿉니다. 승인 전에 바꾸면 앞 계정의 저장 대기가 새 계정으로 전송될 수 있습니다.
+    idToken = token;
+    idTokenExp = payload.exp || 0;
+    tokenEmail = email;
+    const changed = approvedEmail !== email;
+    approvedEmail = email;
+    offlineMode = false;
+    try { localStorage.setItem(AUTH_OK_KEY, JSON.stringify({ email: email, at: new Date().toISOString() })); } catch (e) { /* 기록하지 못해도 이번 로그인은 유효합니다 */ }
     hideAuthScreen();
     finishAuth('online');
+    if (changed) saveQueue.accountChanged();
+    saveQueue.connection(true);
     return;
   }
 
-  // 승인되지 않은 계정 - 토큰을 버리고 자동 로그인을 꺼서 같은 계정으로 반복 시도되는 것을 막는다.
-  idToken = null; idTokenExp = 0;
+  // 승인되지 않은 계정 - 토큰을 쓰지 않고 자동 로그인을 꺼서 같은 계정으로 반복 시도되는 것을 막는다.
   if (res && res.error === 'unauthorized' && res.reason === 'allowlist-unavailable') {
     // 서버가 승인 계정 목록(스크립트 속성)을 못 읽은 경우다. 계정 잘못이 아니므로
     // "승인되지 않은 계정"이라고 하면 안 된다 - 다른 계정으로 바꿔도 똑같이 막힌다.
@@ -3474,7 +3461,7 @@ async function onGoogleCredential(response) {
     showAuthBtn('auth-retry-btn', true);
   } else if (res && res.error === 'unauthorized') {
     try { google.accounts.id.disableAutoSelect(); } catch (e) {}
-    setAuthMsg('승인되지 않은 계정입니다 (' + authEmail + '). 다른 계정으로 로그인해 주세요.');
+    setAuthMsg('승인되지 않은 계정입니다 (' + email + '). 다른 계정으로 로그인해 주세요.');
     showAuthBtn('auth-switch-btn', true);
   } else {
     setAuthMsg('서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.');
@@ -3525,13 +3512,12 @@ async function startGoogleAuth() {
   try { google.accounts.id.prompt(); } catch (e) {}
 }
 
-// 데이터에 접근하기 전에 반드시 통과해야 하는 관문. 유효한 토큰이 있으면 즉시 통과하고,
-// 없으면 로그인 화면을 띄운 뒤 사용자가 로그인(또는 오프라인 선택)할 때까지 기다린다.
+// 로그인 화면을 띄우고 로그인(또는 오프라인 선택)을 기다립니다. 유효한 토큰이 있으면 즉시 통과합니다.
+// 앱을 시작할 때 · 사용자가 실행한 저장이 로그인 필요로 저장 대기가 됐을 때 · 상태 표시의 로그인 필요를 눌렀을 때만
+// 부릅니다. 재전송과 조회는 이 함수를 부르지 않습니다(callSheet).
 function ensureSignedIn() {
   if (hasValidToken()) return Promise.resolve('online');
-  if (offlineMode) return Promise.resolve('offline');
-  // 저장 도중 토큰이 만료되면 조회·저장 두 요청이 동시에 재인증을 요구할 수 있다.
-  // 대기 중인 로그인이 있으면 그것을 함께 기다려야 한 쪽이 영원히 멈추지 않는다.
+  // 이미 떠 있는 로그인이 있으면 그것을 함께 기다립니다.
   if (authPending) return authPending;
   authPending = new Promise((resolve) => {
     authDone = resolve;
@@ -3541,25 +3527,11 @@ function ensureSignedIn() {
   return authPending;
 }
 
-// 세션 도중 토큰이 만료되면 재인증을 기다려야 하는데, 사용자가 로그인 화면을 그대로 두면
-// 저장 요청이 영원히 끝나지 않아 isSaving 같은 진행중 플래그가 잠긴 채 남는다. 그래서
-// 데이터 요청에서 부르는 이 경로에만 대기 상한을 둔다(앱 시작 시의 ensureSignedIn 은
-// 로그인을 마칠 때까지 그대로 기다린다 - 그때는 어차피 앱을 쓸 수 없는 상태다).
-async function getFreshIdToken(maxWaitMs) {
-  if (hasValidToken()) return idToken;
-  if (offlineMode) return null;
-
-  const waiting = ensureSignedIn();   // 만료됐으면 자동 재발급(One Tap) 또는 재로그인
-  if (maxWaitMs) {
-    let timer = null;
-    const timeout = new Promise(r => { timer = setTimeout(() => r('__timeout__'), maxWaitMs); });
-    const outcome = await Promise.race([waiting, timeout]);
-    clearTimeout(timer);
-    if (outcome === '__timeout__') return null;
-  } else {
-    await waiting;
-  }
-  return hasValidToken() ? idToken : null;
+// 사용 중에 다시 로그인합니다. 로그인을 마치면 onGoogleCredential 이 저장 대기의 전송을 다시 시작합니다.
+function signInAgain() {
+  dropToken();
+  ensureSignedIn();
+  setAuthMsg('로그인하면 저장 대기 중인 내용이 저장됩니다.');
 }
 
 // 서버 호출 공통 통로. 모든 요청은 POST + text/plain 이다 - 이렇게 보내야 CORS 사전 요청이
@@ -3583,196 +3555,265 @@ async function postSheet(action, fields, token, timeoutMs) {
   }
 }
 
+// 저장 대기 기능이 쓰는 통신 함수입니다. 누가 불렀든 로그인 화면을 띄우거나 로그인을 기다리지 않습니다. 기다리는 동안
+// 계정이 바뀌면 앞 계정의 변경이 새 계정으로 나갈 수 있고, 뒤의 저장도 함께 멈추기 때문입니다.
 async function callSheet(action, fields, timeoutMs) {
-  const token = await getFreshIdToken(AUTH_WAIT_MS);
-  if (!token) return { ok: false, error: 'no-token' };
-
-  let res = await postSheet(action, fields, token, timeoutMs);
-
-  // 서버가 토큰을 문제 삼으면(만료됐거나 검증에서 튕김) 한 번만 새 토큰으로 재시도한다.
-  // 만료된 토큰은 검증 단계에서 'bad-token' 으로 걸리는 경우가 많아 두 가지를 함께 본다.
-  // 재시도도 반드시 같은 대기 상한을 걸어야 한다 - 상한 없이 기다리면 사용자가 로그인 화면을
-  // 방치했을 때 이 await 가 영원히 풀리지 않아 isSaving 이 잠긴 채 남고 이후 저장이 전부 막힌다.
+  if (!hasValidToken() || tokenEmail !== approvedEmail) {
+    dropToken();
+    return { ok: false, error: 'no-token' };
+  }
+  const token = idToken;
+  const res = await postSheet(action, fields, token, timeoutMs);
+  // 만료된 토큰은 검증 단계에서 'bad-token' 으로 걸리는 경우가 많아 두 가지를 함께 봅니다.
   if (res && res.error === 'unauthorized' && (res.reason === 'expired' || res.reason === 'bad-token')) {
-    idToken = null; idTokenExp = 0;
-    const fresh = await getFreshIdToken(AUTH_WAIT_MS);
-    if (!fresh) return { ok: false, error: 'no-token' };
-    res = await postSheet(action, fields, fresh, timeoutMs);
+    if (idToken === token) dropToken();
+    return { ok: false, error: 'no-token' };
   }
   return res;
 }
 
 // ==================== DATA I/O ====================
-function loadFromLocal() {
-  customers = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-  categories = JSON.parse(localStorage.getItem(CAT_KEY) || 'null') || DEFAULT_CATEGORIES;
+// 자료의 저장과 불러오기는 모두 저장 대기 기능(StorageQueue)을 거칩니다. 화면의 자료(customers · categories ·
+// routeHistory · trash · manualFolders)를 바꾼 뒤 saveScreen 을 부르면, 바뀐 항목만 기기에 기록하고 서버에 전송합니다.
+//
+// 자료를 바꾸는 기능이 지킬 것
+//  - 자료를 바꾸는 줄과 saveScreen 을 부르는 줄 사이에 기다리는 동작(await)을 두지 않습니다.
+//  - saveScreen 을 먼저 부르고 그다음에 화면을 그립니다. 그리다가 오류가 나도 저장은 실행됩니다.
+//  - saveScreen 을 부른 뒤에는 자료가 새것으로 바뀌었을 수 있으므로 번호로 다시 찾습니다.
+//  - 삭제 · 병합 · 영구 삭제 · 새로 구한 좌표는 intent 로 알립니다. 알리지 않은 삭제는 자료의 손상으로 보고 되돌립니다.
+const saveQueue = StorageQueue.create({
+  oldKeys: OLD_STORAGE_KEYS,
+  call: callSheet,
+  readScreen: () => ({ customers, categories, routeHistory, trash, manualFolders }),
+  showScreen: showScreenData,
+  canReplace: canReplaceScreen,
+  account: () => approvedEmail,
+  store: localStorage,
+  locks: navigator.locks || null,
+  now: () => Date.now(),
+  setTimer: (f, ms) => setTimeout(f, ms),
+  clearTimer: (id) => clearTimeout(id),
+  random: () => Math.random(),
+  onState: onQueueState,
+  onNotice: onQueueNotice,
+});
+
+function newId(prefix) { return saveQueue.newId(prefix); }
+
+// 받은 자료를 화면에 넣습니다. 받은 값을 고치지 않습니다. 「미분류」만 없으면 넣습니다.
+function showScreenData(data) {
+  customers = data.customers;
+  categories = data.categories;
+  routeHistory = data.routeHistory;
+  trash = data.trash;
+  manualFolders = data.manualFolders;
   ensureUncategorized();
-  routeHistory = JSON.parse(localStorage.getItem(ROUTE_HIST_KEY) || '[]');
-  trash = JSON.parse(localStorage.getItem(TRASH_KEY) || '[]');
-  manualFolders = JSON.parse(localStorage.getItem(MANUAL_FOLDER_KEY) || '[]');
-  ensureAddressIds();
-  migrateContactsToAddresses();
-}
-
-async function loadData() {
-  const res = offlineMode ? null : await callSheet('load', {}, 12000);
-
-  if (res && res.ok && res.data) {
-    const data = res.data;
-    customers = data.customers || [];
-    categories = data.categories && data.categories.length > 0 ? data.categories : DEFAULT_CATEGORIES;
-    ensureUncategorized();
-    routeHistory = data.routeHistory || [];
-    trash = data.trash || [];
-    manualFolders = data.manualFolders || [];
-    ensureAddressIds();
-    migrateContactsToAddresses();
-    // 로컬 백업
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(customers));
-    localStorage.setItem(CAT_KEY, JSON.stringify(categories));
-    localStorage.setItem(ROUTE_HIST_KEY, JSON.stringify(routeHistory));
-    localStorage.setItem(TRASH_KEY, JSON.stringify(trash));
-    localStorage.setItem(MANUAL_FOLDER_KEY, JSON.stringify(manualFolders));
-    return;
+  if (map) {
+    renderAllMarkers();
+    renderLegend();
+    renderRouteHistory();
   }
-
-  loadFromLocal();
-  showToast('오프라인 모드 - 로컬 데이터 사용 중');
 }
 
-async function saveData() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(customers));
-  localStorage.setItem(CAT_KEY, JSON.stringify(categories));
-  localStorage.setItem(ROUTE_HIST_KEY, JSON.stringify(routeHistory));
-  localStorage.setItem(TRASH_KEY, JSON.stringify(trash));
-  localStorage.setItem(MANUAL_FOLDER_KEY, JSON.stringify(manualFolders));
-  return await mergeAndSaveToSheet();
+// 화면의 자료를 새것으로 바꿔도 되는지 답합니다. 입력 창이 열린 채로 자료가 바뀌면 예전 입력값이 상대의 수정을 묻지
+// 않고 덮습니다. 상세 창에서 수정 창으로 옮길 때처럼 창이 잠깐 닫히는 사이도 막기 위해, 창을 마지막으로 열거나 닫은
+// 뒤 1초가 지나야 합니다.
+const LAYER_REST_MS = 1000;
+let layerChangedAt = 0;
+function layerChanged() { layerChangedAt = Date.now(); }
+function canReplaceScreen() {
+  if (isSaving || importState) return false;
+  if (isVisible('auth-screen') || isAnyLayerOpen()) return false;
+  return Math.abs(Date.now() - layerChangedAt) >= LAYER_REST_MS;
 }
 
-async function saveRouteHistory() {
-  localStorage.setItem(ROUTE_HIST_KEY, JSON.stringify(routeHistory));
-  return await mergeAndSaveToSheet();
+let queueState = null;       // 마지막으로 받은 저장 상태
+let stateWatchers = [];      // 상태가 바뀔 때 부를 함수
+let staleTimer = null;
+let firstLoadSeen = false;
+function onQueueState(s) {
+  queueState = s;
+  renderSaveStatus();
+  stateWatchers.slice().forEach(f => f(s));
+  // 새 자료가 있는데 표시하지 못한 동안 1초마다 다시 확인합니다.
+  if (s.stale && !staleTimer) staleTimer = setInterval(showWaitingData, 1000);
+  if (s.loaded && !firstLoadSeen) { firstLoadSeen = true; requestSkippedItems(); }
+}
+function showWaitingData() {
+  if (!saveQueue.state().stale) { clearInterval(staleTimer); staleTimer = null; return; }
+  if (canReplaceScreen()) saveQueue.screenReady();
+}
+// 조건에 맞는 상태가 될 때까지 기다립니다. { promise, stop }
+function waitForState(test) {
+  let watcher;
+  const stop = () => { stateWatchers = stateWatchers.filter(f => f !== watcher); };
+  const promise = new Promise(resolve => {
+    watcher = (s) => { if (test(s)) { stop(); resolve(); } };
+    stateWatchers.push(watcher);
+    watcher(saveQueue.state());
+  });
+  return { promise, stop };
 }
 
-async function saveTrash() {
-  localStorage.setItem(TRASH_KEY, JSON.stringify(trash));
-  return await mergeAndSaveToSheet();
+// 앱을 시작할 때 한 번 부릅니다. 첫 조회가 끝나거나 실패할 때까지 기다립니다(최대 13초).
+const FIRST_LOAD_WAIT_MS = 13000;
+async function startStorage() {
+  saveQueue.moveOldData();
+  ensureUncategorized();
+  saveQueue.failedList().forEach(r => knownFailed.add(r.id));
+  let began = false;
+  const first = waitForState(s => {
+    if (s.loading) began = true;
+    return s.loaded || (began && !s.loading) || cannotSendNow(s);
+  });
+  saveQueue.start();
+  let timer = null;
+  await Promise.race([first.promise, new Promise(r => { timer = setTimeout(r, FIRST_LOAD_WAIT_MS); })]);
+  clearTimeout(timer);
+  first.stop();
 }
 
-async function saveCats() {
-  localStorage.setItem(CAT_KEY, JSON.stringify(categories));
-  return await mergeAndSaveToSheet();
+// ── 저장 함수 ──
+// 결과별 안내 문구입니다. 저장됨이면 기능이 넘긴 문구를 표시합니다.
+const SAVE_RESULT_TEXT = {
+  waiting: '저장 대기 중이며 연결되면 자동으로 저장됩니다',
+  asking: '상대가 먼저 고친 내용이 있어 확인이 필요합니다',
+  failed: '저장하지 못한 내용이 있습니다',
+  unrecorded: '기기에 기록하지 못했습니다. 저장이 끝날 때까지 앱을 닫지 마세요',
+  unchanged: '변경된 내용이 없습니다',
+  error: '저장하지 못했습니다. 화면을 새로 고쳐주세요',
+};
+const NO_CUSTOMER_TEXT = '저장할 고객사가 없어 저장하지 않았습니다';
+const DAMAGED_TEXT = '없어진 자료를 되돌렸습니다';
+
+// 기다려도 바로 전송되지 않는 상태인지 봅니다.
+function cannotSendNow(s) {
+  if (s.reload || ['network', 'login', 'halted', 'save-blocked'].indexOf(s.paused) !== -1) return true;
+  return !s.sending && (!s.online || s.login || s.halted || !!s.blocked);
 }
 
-function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-
-// 저장 직전에 시트 최신 데이터를 가져와 병합 (동시 저장 충돌 방지) + 저장 후 검증 + 실패시 재시도
-async function mergeAndSaveToSheet() {
-  // 1. 병합은 한 번만 수행
+let activeSaves = 0;
+// 바뀐 자료를 저장하고 결과를 안내합니다. okText 는 저장됐을 때의 문구이며 없으면 표시하지 않습니다.
+// options.quiet 이면 안내하지 않고 결과만 돌려줍니다.
+// 돌려주는 값 { result, damaged }. result 는 StorageQueue 의 결과에 error(저장을 실행하지 못함)를 더한 것입니다.
+async function saveScreen(intent, okText, options) {
+  activeSaves++;
+  let r;
   try {
-    const remote = await fetchSheetDataRetry(2);
-    if (remote && remote.customers) {
-      const localIds = new Set(customers.map(c => c.id));
-      const deletedIds = new Set(loadDeletedIds());
-      remote.customers.forEach(rc => {
-        if (!localIds.has(rc.id) && !deletedIds.has(rc.id)) { customers.push(rc); localIds.add(rc.id); }
-      });
-      if (remote.categories && remote.categories.length > 0) {
-        const localCatIds = new Set(categories.map(c => c.id));
-        remote.categories.forEach(rc => {
-          if (!localCatIds.has(rc.id)) { categories.push(rc); localCatIds.add(rc.id); }
-        });
-      }
-      if (remote.routeHistory && remote.routeHistory.length > 0) {
-        const localHistIds = new Set(routeHistory.map(h => h.id));
-        const deletedHistIds = new Set(loadDeletedRouteHistIds());
-        remote.routeHistory.forEach(rh => {
-          if (!localHistIds.has(rh.id) && !deletedHistIds.has(rh.id)) routeHistory.push(rh);
-        });
-        routeHistory.sort((a,b) => (b.savedAt||'').localeCompare(a.savedAt||''));
-        if (routeHistory.length > 10) routeHistory = routeHistory.slice(0,10);
-      }
-      if (remote.trash && remote.trash.length > 0) {
-        const localTrashIds = new Set(trash.map(t => t.id));
-        const currentCustomerIds = new Set(customers.map(c => c.id));
-        const purgedTrashIds = new Set(loadPurgedTrashIds());
-        remote.trash.forEach(rt => {
-          // 이미 복원되어 customers에 있거나, 휴지통에서 완전삭제된 경우는 다시 넣지 않음
-          if (!localTrashIds.has(rt.id) && !currentCustomerIds.has(rt.id) && !purgedTrashIds.has(rt.id)) {
-            trash.push(rt);
-            localTrashIds.add(rt.id);
-          }
-        });
-        trash.sort((a,b) => (b.deletedAt||'').localeCompare(a.deletedAt||''));
-        if (trash.length > 200) trash = trash.slice(0, 200);
-      }
-      if (remote.manualFolders && remote.manualFolders.length > 0) {
-        const localFolderIds = new Set(manualFolders.map(f => f.id));
-        const deletedFolderIds = new Set(loadDeletedFolderIds());
-        remote.manualFolders.forEach(rf => {
-          if (!localFolderIds.has(rf.id) && !deletedFolderIds.has(rf.id)) { manualFolders.push(rf); localFolderIds.add(rf.id); }
-        });
-      }
-    }
-  } catch(err) {
-    console.error('merge fetch error', err);
+    const saving = saveQueue.save(intent || {});
+    const stuck = waitForState(cannotSendNow);
+    r = await Promise.race([saving, stuck.promise.then(() => ({ result: 'waiting', damaged: false }))]);
+    stuck.stop();
+  } finally {
+    activeSaves--;
   }
+  // 이 저장의 결과로 안내하는 것은 알림으로 다시 표시하지 않습니다.
+  const notExecuted = heldNotices.some(n => n.kind === 'save-error');
+  const damaged = r.damaged || heldNotices.some(n => n.kind === 'damaged');
+  const result = r.result === 'failed' && notExecuted ? 'error' : r.result;
+  const covered = { 'save-error': true, damaged: true, failed: result === 'failed', 'not-recorded': result === 'unrecorded' };
+  heldNotices = heldNotices.filter(n => !covered[n.kind]);
 
-  const payload = JSON.stringify({ customers, categories, routeHistory, trash, manualFolders });
-
-  // 2. 저장 전송. 응답을 읽을 수 있으므로 실패하면 사용자에게 알린다(로컬에는 이미 저장돼 있어
-  //    데이터가 사라지지는 않지만, 서버에 반영되지 않은 상태를 모르고 지나가면 안 된다).
-  const res = await saveToSheet(payload);
-  if (!(res && res.ok)) {
-    // 화면에는 사용자가 할 수 있는 것만 짧게 알리고, 원인 판별용 코드는 콘솔에 남긴다.
-    // 서버는 예외가 나면 { error:'server-error', kind:'TypeError' } 형태로 종류만 돌려준다
-    // (예외 메시지 원문은 내부 정보가 섞일 수 있어 서버 실행 로그에만 기록된다).
-    console.warn('저장 실패:', res && res.error, res && res.reason, res && res.kind);
-    // 오프라인 모드에서는 매번 알리면 성가시므로 처음 한 번만 알린다.
-    if (!offlineMode) {
-      showToast('서버 저장 실패 - 이 기기에만 저장되었습니다');
-    } else if (!offlineSaveNotified) {
-      offlineSaveNotified = true;
-      showToast('오프라인 - 이 기기에만 저장됩니다');
-    }
-    return 'local-only';
+  // 실행하지 않은 삭제가 섞여 되돌린 것이 있으면 뜻대로 저장된 것이 아니므로 성공 문구를 표시하지 않습니다.
+  if (damaged) showLongToast(DAMAGED_TEXT);
+  else if (!(options && options.quiet)) {
+    if (result !== 'saved') showLongToast(SAVE_RESULT_TEXT[result]);
+    else if (okText) showToast(okText);
   }
-  return 'confirmed';
+  if (!activeSaves) { const rest = heldNotices; heldNotices = []; rest.forEach(tellNotice); }
+  if (result === 'waiting' && !offlineMode && saveQueue.state().login) signInAgain();
+  return { result, damaged };
 }
 
-async function fetchSheetData() {
-  if (offlineMode) return null;
-  const res = await callSheet('load', {}, 10000);
-  return (res && res.ok && res.data) ? res.data : null;
-}
-
-// 읽기 요청이 일시적으로 막히는 경우(구글 측 임시 오류)를 대비해 자체 재시도 포함
-async function fetchSheetDataRetry(maxTries) {
-  if (maxTries === undefined) maxTries = 3;
-  for (let i = 1; i <= maxTries; i++) {
-    const result = await fetchSheetData();
-    if (result) return result;
-    if (i < maxTries) await sleep(800 * i);
+// ── 저장 대기 기능의 알림 ──
+let heldNotices = [];        // 저장 결과를 기다리는 동안 온 알림
+const knownFailed = new Set(); // 이미 알린 「저장하지 못한 내용」의 번호
+function onQueueNotice(n) {
+  if (n.kind === 'failed') {
+    // 새로 생긴 것이 모두 자료 파일 가져오기의 「건너뛴 항목」이면 그 창으로만 알립니다.
+    const fresh = saveQueue.failedList().filter(r => !knownFailed.has(r.id));
+    fresh.forEach(r => knownFailed.add(r.id));
+    if (fresh.some(isSkippedRecord)) requestSkippedItems();
+    if (fresh.length && fresh.every(isSkippedRecord)) return;
   }
-  return null;
+  // 저장 결과를 먼저 안내하고 그 뒤에 표시합니다. 먼저 표시하면 저장 결과의 문구에 바로 밀려납니다.
+  if (activeSaves) heldNotices.push(n); else tellNotice(n);
+}
+function tellNotice(n) {
+  const text = n.kind === 'server' ? serverNoticeText(n.notices) : {
+    damaged: DAMAGED_TEXT,
+    unreadable: '읽을 수 없는 저장 대기를 따로 보관했습니다',
+    'already-saved': '상대 값을 골랐지만 내 값이 이미 저장되어 있었습니다',
+    failed: SAVE_RESULT_TEXT.failed,
+    'not-recorded': SAVE_RESULT_TEXT.unrecorded,
+    'screen-error': '화면을 다시 그리지 못했습니다. 새로 고쳐주세요',
+    'save-error': SAVE_RESULT_TEXT.error,
+  }[n.kind];
+  if (text) showNotice(text);
+}
+// 서버가 저장하면서 알린 것을 한 번에 하나의 안내로 만듭니다.
+function serverNoticeText(notices) {
+  const text = {
+    'log-in-trash': '휴지통에 있는 고객사에 컨택 이력을 저장했습니다',
+    'moved-to-merged': '합쳐진 고객사에 저장했습니다',
+    'changed-by-other': '휴지통으로 옮긴 고객사에 상대가 수정한 내용이 있습니다',
+    'category-missing': '없어진 분류의 고객사를 「미분류」로 바꾸었습니다',
+    'folder-missing': '없어진 폴더의 고객사를 폴더 미지정으로 바꾸었습니다',
+  };
+  return [...new Set((notices || []).map(n => text[n.kind]).filter(Boolean))].join(' · ');
 }
 
-// 컨택이력 1건만 서버에 바로 반영(작업 K 2026-07) - 전체 재조회+재업로드 없이 서버가 직접
-// 해당 고객사(+주소)의 logs[]에 append.
-// 실패/타임아웃 시 호출부(submitDailyLog)가 기존 전체저장 방식으로 폴백해서 유실을 방지한다.
-async function appendLogViaServer(customerId, addressId, type, date, memo) {
-  if (offlineMode) return { ok: false, error: 'offline' };
-  return await callSheet('appendLog', {
-    customerId: customerId || '', addressId: addressId || '',
-    logType: type || '', logDate: date || '', logMemo: memo || '',
-  }, 15000); // 서버 측 잠금 대기(최대 10초) + 왕복 여유
+// ── 저장 상태 표시 ──
+// 앞의 것이 먼저입니다. 가장 앞의 것과 저장 대기 건수를 함께 보이고, 「이전 자료로 표시 중」은 항상 함께 보입니다.
+function saveStatusItems(s) {
+  const waiting = s.waiting + s.leftBehind, brief = isBriefSaving(s), items = [];
+  const add = (on, kind, text) => { if (on) items.push({ kind, text }); };
+  add(s.halted, 'halted', '저장 중단');
+  add(s.reload, 'reload', '새로고침 필요');
+  add(!s.recorded, 'not-recorded', '기기에 기록하지 못함');
+  add(s.login, 'login', '로그인 필요');
+  add(!!s.blocked, 'blocked', '저장 형식 전환 중');
+  add(s.oldData, 'old-data', '이전 자료로 표시 중');
+  add(s.asking > 0, 'asking', '확인 필요 ' + s.asking + '건');
+  add(s.failed > 0, 'failed', '저장하지 못한 내용 ' + s.failed + '건');
+  add(waiting > 0 && !brief, 'waiting', '저장 대기 ' + waiting + '건');
+  add(s.otherAccount > 0, 'other-account', '다른 계정의 저장 대기 ' + s.otherAccount + '건');
+  return items.filter((x, i) => i === 0 || x.kind === 'old-data' || x.kind === 'waiting');
 }
-
-// 전체저장. 종전에는 숨김 iframe + 폼 POST 라 응답을 읽을 수 없어 성공 여부를 알 수 없었는데,
-// 인증 개편으로 통신이 fetch 로 바뀌면서 저장 결과를 그대로 확인할 수 있게 됐다.
-async function saveToSheet(jsonPayload) {
-  if (offlineMode) return { ok: false, error: 'offline' };
-  return await callSheet('save', { payload: jsonPayload }, 20000);
+// 평소의 저장은 1~2초에 끝나므로, 막힘없이 전송 중이면 3초가 지난 뒤부터 저장 대기로 표시합니다. 저장할 때마다 줄이
+// 나타났다 사라지면 지도가 위아래로 움직입니다.
+const BRIEF_SAVING_MS = 3000;
+let sendingSince = null, briefTimer = null;
+function isBriefSaving(s) {
+  const smooth = s.waiting > 0 && s.sending && !s.paused && s.online && !s.asking && !s.leftBehind;
+  if (!smooth) { sendingSince = null; return false; }
+  if (sendingSince === null) {
+    sendingSince = Date.now();
+    clearTimeout(briefTimer);
+    briefTimer = setTimeout(renderSaveStatus, BRIEF_SAVING_MS);
+  }
+  return Math.abs(Date.now() - sendingSince) < BRIEF_SAVING_MS;
+}
+function renderSaveStatus() {
+  const el = document.getElementById('save-status');
+  if (!el || !queueState) return;
+  const items = saveStatusItems(queueState);
+  const text = items.map(x => x.text).join(' · ') + (items.length && items[0].kind === 'reload' ? ' (누르면 새로 고칩니다)' : items.length && items[0].kind === 'login' ? ' (누르면 로그인합니다)' : '');
+  const display = items.length ? 'block' : 'none';
+  el.textContent = text;
+  el.style.color = items.length && ['halted', 'not-recorded', 'failed'].indexOf(items[0].kind) !== -1 ? 'var(--danger)' : 'var(--warning)';
+  if (el.style.display === display) return;
+  el.style.display = display;
+  if (map) kakao.maps.event.trigger(map, 'resize'); // 줄이 생기거나 없어지면 지도의 높이가 달라집니다
+}
+function tapSaveStatus() {
+  const top = queueState ? saveStatusItems(queueState)[0] : null;
+  if (!top) return;
+  if (top.kind === 'login') signInAgain();
+  if (top.kind === 'reload') {
+    if (queueState.recorded) location.reload();
+    else showGenericConfirm('기기에 기록하지 못한 내용이 있습니다. 새로 고치면 그 내용이 사라집니다. 계속할까요?', () => location.reload());
+  }
 }
 
 // ==================== PIN ====================
@@ -4587,6 +4628,7 @@ function openMergedChooser(members) {
 }
 
 function closeMergedChooser(e) {
+  layerChanged();
   document.getElementById('merged-pin-overlay').style.display = 'none';
 }
 
@@ -4626,31 +4668,31 @@ async function splitAddress(custId, addrId) {
   const sharedContacts = (c.contacts || []).filter(ct => ct.addressId !== addrId);
 
   const newCustomer = {
-    id: 'cst_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+    id: newId('cst'),
     name: c.name,
     category: c.category,
     memo: '',
-    contacts: ownContacts,
     addresses: [addr],
-    lat: addr.lat, lng: addr.lng,
     owner: c.owner,
     logs: ownLogs,
     createdAt: new Date().toISOString()
   };
+  if (ownContacts.length) newCustomer.contacts = ownContacts;
+  updateRepresentativePoint(newCustomer, true);
 
   c.addresses = (c.addresses || []).filter(a => a.id !== addrId);
   c.logs = sharedLogs;
-  c.contacts = sharedContacts;
-  const firstAddr = c.addresses.find(a => a.lat);
-  c.lat = firstAddr ? firstAddr.lat : null;
-  c.lng = firstAddr ? firstAddr.lng : null;
+  if (ownContacts.length) {
+    if (sharedContacts.length) c.contacts = sharedContacts; else delete c.contacts;
+  }
+  updateRepresentativePoint(c, true);
 
   customers.push(newCustomer);
   detailSelectedAddrId = null;
+  const saving = saveScreen({}, '별도 고객사로 분리되었습니다');
   renderAllMarkers();
-  await saveData();
-  showToast('별도 고객사로 분리되었습니다');
   openDetail(custId, detailSheetOrigin);
+  await saving;
 }
 
 function openDetail(id, origin, addressId, keepSelection) {
@@ -4826,8 +4868,13 @@ function openQuickLog(id, addressId) {
 }
 
 // ==================== ADD / EDIT FORM ====================
+// 지금 열린 입력 창이 다루는 고객사입니다. 창을 열 때마다 새로 만들며, 저장하는 동안에는 이것을 잡아 두고 씁니다.
+// id 는 수정 중인 고객사의 번호(추가이면 null), original 은 창을 열 때의 고객사 사본입니다.
+let formState = { id: null, original: null };
+
 function openAddSheet() {
   editingCustomerId = null;
+  formState = { id: null, original: null };
   document.getElementById('form-title').textContent = '고객사 추가';
   document.getElementById('f-name').value = '';
   document.getElementById('f-memo').value = '';
@@ -4841,10 +4888,12 @@ function openEditSheet(id) {
   const c = customers.find(x => x.id === id);
   if (!c) return;
   editingCustomerId = id;
+  formState = { id: id, original: JSON.parse(JSON.stringify(c)) };
   document.getElementById('form-title').textContent = '고객사 수정';
   document.getElementById('f-name').value = c.name;
   document.getElementById('f-memo').value = c.memo || '';
-  populateCategorySelect(c.category);
+  // 분류가 없거나 목록에 없는 고객사는 「미분류」로 보입니다. 고르지 않은 첫 분류가 저장되지 않게 하기 위함입니다.
+  populateCategorySelect(categories.some(k => k.id === c.category) ? c.category : UNCATEGORIZED_ID);
 
 
   document.getElementById('f-addresses').innerHTML = '';
@@ -4905,16 +4954,16 @@ function addAddressRow(a = {}) {
   const wrap = document.createElement('div');
   wrap.className = 'addr-wrap';
   wrap.style.cssText = 'margin-bottom:12px; padding:10px; background:var(--surface2); border-radius:var(--radius-sm); border:1px solid var(--border);';
-  wrap.dataset.addrId = a.id || ('addr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
+  wrap.dataset.addrId = a.id || newId('addr');
   wrap.innerHTML = `
     <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
-      <input type="text" class="form-input addr-label" placeholder="구분(본사/지점 등)" value="${a.label || ''}" style="max-width:100px;">
-      <input type="text" class="form-input addr-addr" placeholder="주소 검색을 눌러주세요" value="${a.address || ''}" readonly style="cursor:pointer; flex:1;" onclick="openAddressSearch(this)">
+      <input type="text" class="form-input addr-label" placeholder="구분(본사/지점 등)" value="${escapeHtml(a.label)}" style="max-width:100px;">
+      <input type="text" class="form-input addr-addr" placeholder="주소 검색을 눌러주세요" value="${escapeHtml(a.address)}" readonly style="cursor:pointer; flex:1;" onclick="openAddressSearch(this)">
       <button class="remove-btn" onclick="this.closest('.addr-wrap').remove();">−</button>
     </div>
     <div style="display:flex; gap:6px; margin-bottom:6px;">
       <button class="add-entry-btn" style="flex:1; margin-top:0; padding:6px;" onclick="openAddressSearch(this.closest('.addr-wrap').querySelector('.addr-addr'))">🔍 주소 검색</button>
-      <input type="text" class="form-input addr-detail" placeholder="상세주소(동/호수 등)" value="${a.detail || ''}" style="flex:1.5;">
+      <input type="text" class="form-input addr-detail" placeholder="상세주소(동/호수 등)" value="${escapeHtml(a.detail)}" style="flex:1.5;">
     </div>
     <div style="display:none; align-items:center; gap:6px; margin-bottom:4px;" class="same-contact-row">
       <label style="display:flex; align-items:center; gap:5px; font-size:12px; color:var(--text2); cursor:pointer;">
@@ -4923,8 +4972,8 @@ function addAddressRow(a = {}) {
       </label>
     </div>
     <div style="display:flex; gap:6px;">
-      <input type="text" class="form-input addr-contact-name" placeholder="담당자 이름" value="${a.contactName || ''}" style="flex:1;">
-      <input type="tel" class="form-input addr-contact-phone" placeholder="전화번호" value="${a.contactPhone || ''}" style="flex:1.5;">
+      <input type="text" class="form-input addr-contact-name" placeholder="담당자 이름" value="${escapeHtml(a.contactName)}" style="flex:1;">
+      <input type="tel" class="form-input addr-contact-phone" placeholder="전화번호" value="${escapeHtml(a.contactPhone)}" style="flex:1.5;">
     </div>`;
   document.getElementById('f-addresses').appendChild(wrap);
   // 두 번째 주소부터 "위와 동일" 체크박스 표시
@@ -4988,123 +5037,208 @@ function openAddressSearch(targetInput) {
 
 function closeAddressSearch() {
   document.getElementById('address-search-overlay').style.display = 'none';
+  layerChanged();
   addressSearchTarget = null;
 }
 
+// 지도 서비스가 답하지 않으면 8초 뒤 「구하지 못함」으로 봅니다. 답을 끝없이 기다리면 저장 중 표시가 풀리지 않아
+// 이후의 저장과 화면 갱신이 모두 멈춥니다.
+const GEOCODE_WAIT_MS = 8000;
 async function geocodeAddress(address) {
   return new Promise((resolve) => {
-    const geocoder = new kakao.maps.services.Geocoder();
-    geocoder.addressSearch(address, (result, status) => {
-      if (status === kakao.maps.services.Status.OK && result.length > 0) {
-        resolve({ lat: parseFloat(result[0].y), lng: parseFloat(result[0].x) });
-      } else {
-        resolve(null);
-      }
-    });
+    const timer = setTimeout(() => resolve(null), GEOCODE_WAIT_MS);
+    const done = (geo) => { clearTimeout(timer); resolve(geo); };
+    try {
+      const geocoder = new kakao.maps.services.Geocoder();
+      geocoder.addressSearch(address, (result, status) => {
+        if (status === kakao.maps.services.Status.OK && result.length > 0) {
+          done({ lat: parseFloat(result[0].y), lng: parseFloat(result[0].x) });
+        } else {
+          done(null);
+        }
+      });
+    } catch (err) {
+      console.error('geocode error', err);
+      done(null);
+    }
   });
+}
+
+// 주소 글자 목록의 좌표를 모두 구합니다. { 주소 글자 → 좌표 }. 구하지 못한 주소는 넣지 않습니다.
+// 자료를 바꾸기 전에 기다리는 일을 모두 마치기 위해 따로 둡니다.
+async function geocodeAll(addresses) {
+  const points = new Map();
+  for (const address of new Set(addresses.filter(Boolean))) {
+    const geo = await geocodeAddress(address);
+    if (geo) points.set(address, geo);
+  }
+  return points;
 }
 
 let isSaving = false;
 
+const FORM_ADDRESS_FIELDS = ['label', 'address', 'detail', 'contactName', 'contactPhone'];
+
+// 입력값이 원래 값과 같은지 봅니다. 입력 칸은 앞뒤 공백과 줄바꿈을 바꿔 돌려주므로 그 차이는 고친 것으로 보지 않습니다.
+// 여러 줄을 적는 칸(multiline)은 줄바꿈을 그대로 돌려주므로, 줄바꿈을 없앤 것도 고친 것으로 봅니다.
+function isSameInput(original, value, multiline) {
+  const plain = v => String(v === undefined || v === null ? '' : v).replace(/\r\n?/g, '\n').trim();
+  return plain(original) === plain(value) || (!multiline && plain(original).replace(/\n/g, '') === plain(value));
+}
+
+// 입력 창의 값을 읽습니다. 수정이면 창을 열 때의 값과 다른 항목만 changes 에 담습니다.
+//   { changes: 고객사 항목, rows: [{ id, original, changes, address }], removed: [뺀 주소 번호] }
+function readForm(form) {
+  const original = form.original || {};
+  const changes = {};
+  [['name', 'f-name'], ['memo', 'f-memo']].forEach(([f, id]) => {
+    const v = document.getElementById(id).value.trim();
+    if (!form.original || !isSameInput(original[f], v, f === 'memo')) changes[f] = v;
+  });
+  const category = document.getElementById('f-category').value;
+  const shown = categories.some(k => k.id === original.category) ? original.category : UNCATEGORIZED_ID;
+  if (!form.original || category !== shown) changes.category = category;
+
+  const rows = [], kept = new Set();
+  document.querySelectorAll('#f-addresses .addr-wrap').forEach(wrap => {
+    const value = {
+      label: wrap.querySelector('.addr-label').value.trim(),
+      address: wrap.querySelector('.addr-addr').value.trim(),
+      detail: wrap.querySelector('.addr-detail')?.value.trim() || '',
+      contactName: wrap.querySelector('.addr-contact-name')?.value.trim() || '',
+      contactPhone: wrap.querySelector('.addr-contact-phone')?.value.trim() || '',
+    };
+    // 주소 글자가 없어도 다른 칸이 하나라도 있으면 남깁니다. 모두 비었으면 뺀 것으로 봅니다.
+    if (!FORM_ADDRESS_FIELDS.some(f => value[f])) return;
+    const id = wrap.dataset.addrId;
+    const before = (original.addresses || []).find(a => a.id === id) || null;
+    const row = { id, original: before, changes: {}, address: value.address };
+    FORM_ADDRESS_FIELDS.forEach(f => { if (!before || !isSameInput(before[f], value[f])) row.changes[f] = value[f]; });
+    kept.add(id);
+    rows.push(row);
+  });
+  const removed = (original.addresses || []).map(a => a.id).filter(id => !kept.has(id));
+  return { changes, rows, removed };
+}
+
+// 입력한 주소를 원래 주소 객체에 덮어 만듭니다. 화면이 모르는 값은 그대로 남습니다.
+// 좌표를 새로 구했으면 intent 에 그 주소 글자를 적습니다. 구하지 못했으면 주소가 그대로일 때는 기존 좌표를 유지하고,
+// 바뀌었을 때는 비웁니다. 새 주소에 이전 위치의 핀이 표시되지 않게 하기 위함입니다.
+function applyAddressRow(before, row, points, intent) {
+  const a = Object.assign({}, before || { id: row.id }, row.changes);
+  const point = needsPoint(row) ? points.get(row.address) : null;
+  if (point) {
+    a.lat = point.lat; a.lng = point.lng;
+    intent[row.id] = { geo: row.address };
+  } else if ('address' in row.changes) {
+    a.lat = null; a.lng = null;
+  }
+  return a;
+}
+function needsPoint(row) {
+  return !!row.address && ('address' in row.changes || !row.original || !row.original.lat);
+}
+
 async function submitForm() {
   if (isSaving) { showToast('저장 처리 중입니다. 잠시 기다려주세요'); return; }
+  // 수정 중인 고객사와 입력값은 여기서 잡아 두고 끝까지 이것만 씁니다. 좌표를 구하는 동안 창을 닫고 다른 고객사를
+  // 열 수 있기 때문입니다.
+  const form = formState;
+  if (!document.getElementById('f-name').value.trim()) { showToast('고객사명을 입력하세요'); return; }
   isSaving = true;
   try {
-    const name = document.getElementById('f-name').value.trim();
-    if (!name) { showToast('고객사명을 입력하세요'); isSaving = false; return; }
+    const input = readForm(form);
+    const texts = input.rows.filter(needsPoint).map(r => r.address);
+    if (texts.length) showToast('주소 변환 중...');
+    const points = await geocodeAll(texts);
 
-    const category = document.getElementById('f-category').value;
-    const memo = document.getElementById('f-memo').value.trim();
-
-    const addresses = [];
-    document.querySelectorAll('#f-addresses .addr-wrap').forEach(wrap => {
-      const l = wrap.querySelector('.addr-label').value.trim();
-      const a = wrap.querySelector('.addr-addr').value.trim();
-      const d = wrap.querySelector('.addr-detail')?.value.trim() || '';
-      const id = wrap.dataset.addrId;
-      const contactName = wrap.querySelector('.addr-contact-name')?.value.trim() || '';
-      const contactPhone = wrap.querySelector('.addr-contact-phone')?.value.trim() || '';
-      if (a) addresses.push({ id, label: l, address: a, detail: d, contactName, contactPhone });
-    });
-    // 하위 호환: contacts 배열은 빈 배열로 초기화 (기존 구조 유지하되 폼에서는 더 이상 사용 안 함)
-    const contacts = [];
-
-    // 모든 주소 좌표 변환 (실패해도 저장은 계속 진행)
-    if (addresses.length > 0) {
-      showToast('주소 변환 중...');
-      for (let i = 0; i < addresses.length; i++) {
-        try {
-          const geo = await geocodeAddress(addresses[i].address);
-          if (geo) { addresses[i].lat = geo.lat; addresses[i].lng = geo.lng; }
-        } catch(geoErr) {
-          console.error('geocode error', geoErr);
-        }
-      }
+    if (form.id) {
+      await saveEditedCustomer(form, input, points);
+      return;
     }
-    // 첫 주소 좌표를 대표 좌표로
-    const firstAddr = addresses.find(a => a.lat);
-    const lat = firstAddr ? firstAddr.lat : null;
-    const lng = firstAddr ? firstAddr.lng : null;
-
-    const owner = currentUser;
-
-    if (editingCustomerId) {
-      const idx = customers.findIndex(c => c.id === editingCustomerId);
-      if (idx !== -1) {
-        customers[idx] = { ...customers[idx], name, category, memo, contacts, addresses, lat, lng, owner };
-      }
-    } else {
-      // 신규 등록일 때만 이름 중복 검사(앞뒤 공백만 다른 이름도 같은 이름으로 판단)
-      const dupTarget = customers.find(c => _normalizeCustomerName(c.name) === _normalizeCustomerName(name));
-      if (dupTarget) {
-        isSaving = false;
-        showNameDupChoice(`이미 '${dupTarget.name}'이라는 고객사가 있어요. 새로 등록할까요, 아니면 그 고객사에 이 주소를 추가할까요?`, (choice) => {
-          if (choice === 'cancel') return;
-          _finishSubmitFormAfterDupChoice(choice, dupTarget, { name, category, memo, contacts, addresses, lat, lng, owner });
-        });
-        return;
-      }
-      customers.push({
-        id: 'cst_' + Date.now(),
-        name, category, memo, contacts, addresses, lat, lng, owner,
-        logs: [],
-        createdAt: new Date().toISOString()
+    // 신규 등록일 때만 이름 중복 검사(앞뒤 공백만 다른 이름도 같은 이름으로 판단)
+    const dupTarget = customers.find(c => _normalizeCustomerName(c.name) === _normalizeCustomerName(input.changes.name));
+    if (dupTarget) {
+      const dupId = dupTarget.id;
+      showNameDupChoice(`이미 '${dupTarget.name}'이라는 고객사가 있어요. 새로 등록할까요, 아니면 그 고객사에 이 주소를 추가할까요?`, (choice) => {
+        if (choice === 'cancel') return;
+        _finishSubmitFormAfterDupChoice(choice, dupId, form, input, points);
       });
+      return;
     }
-
-    await saveData();
-    renderAllMarkers();
-    renderListBody();
-    closeFormSheet();
-    showToast(editingCustomerId ? '수정되었습니다' : '고객사가 추가되었습니다');
-    isSaving = false;
+    await saveNewCustomer(form, input, points);
   } catch(err) {
     console.error('submitForm error', err);
     showToast('저장 오류: ' + err.message);
+  } finally {
     isSaving = false;
   }
 }
 
+// 수정한 내용을 저장합니다. 자료를 바꾸기 시작해서 저장 함수를 부를 때까지 기다리는 동작이 없습니다.
+async function saveEditedCustomer(form, input, points) {
+  const c = customers.find(x => x.id === form.id);
+  // 좌표를 구하는 동안 삭제하거나 병합했으면 저장할 고객사가 없습니다.
+  if (!c) { showLongToast(NO_CUSTOMER_TEXT); return; }
+  const rowById = new Map(input.rows.map(r => [r.id, r]));
+  const now = new Set((c.addresses || []).map(a => a.id));
+  if (input.rows.some(r => r.original && !now.has(r.id))) {
+    showLongToast('수정하던 주소가 다른 고객사로 옮겨져 저장하지 않았습니다');
+    return;
+  }
+  const intent = {}, removed = new Set(input.removed);
+  const moved = (c.addresses || []).some(a => removed.has(a.id)) || input.rows.some(r => r.original && 'address' in r.changes);
+  const addresses = [];
+  (c.addresses || []).forEach(a => {
+    if (removed.has(a.id)) { intent[a.id] = { del: true }; return; }
+    addresses.push(rowById.has(a.id) ? applyAddressRow(a, rowById.get(a.id), points, intent) : a);
+  });
+  input.rows.filter(r => !r.original).forEach(r => addresses.push(applyAddressRow(null, r, points, intent)));
+  Object.assign(c, input.changes);
+  c.addresses = addresses;
+  updateRepresentativePoint(c, moved);
+  await finishFormSave(form, saveScreen(intent, '수정되었습니다'));
+}
+
+async function saveNewCustomer(form, input, points) {
+  const intent = {};
+  const c = {
+    id: newId('cst'),
+    name: input.changes.name, category: input.changes.category, memo: input.changes.memo,
+    addresses: input.rows.map(r => applyAddressRow(null, r, points, intent)),
+    owner: currentUser,
+    logs: [],
+    createdAt: new Date().toISOString()
+  };
+  updateRepresentativePoint(c, true);
+  customers.push(c);
+  await finishFormSave(form, saveScreen(intent, '고객사가 추가되었습니다'));
+}
+
+// 저장 결과를 받은 뒤, 그 입력 창이 그대로 열려 있을 때만 닫습니다.
+async function finishFormSave(form, saving) {
+  renderAllMarkers();
+  const r = await saving;
+  renderListBody();
+  // 저장을 실행하지 못했으면 입력한 내용을 볼 수 있게 창을 그대로 둡니다.
+  if (r.result !== 'error' && form === formState && isVisible('form-sheet')) closeFormSheet();
+}
+
 // submitForm()에서 이름 중복 팝업의 선택을 기다린 뒤 실제 저장을 마무리한다.
-async function _finishSubmitFormAfterDupChoice(choice, dupTarget, data) {
+async function _finishSubmitFormAfterDupChoice(choice, dupId, form, input, points) {
+  if (isSaving) { showToast('저장 처리 중입니다. 잠시 기다려주세요'); return; }
   isSaving = true;
   try {
     if (choice === 'new') {
-      customers.push({
-        id: 'cst_' + Date.now(),
-        name: data.name, category: data.category, memo: data.memo, contacts: data.contacts,
-        addresses: data.addresses, lat: data.lat, lng: data.lng, owner: data.owner,
-        logs: [], createdAt: new Date().toISOString(),
-      });
+      await saveNewCustomer(form, input, points);
     } else if (choice === 'merge') {
-      dupTarget.addresses = (dupTarget.addresses || []).concat(data.addresses);
-      if (!dupTarget.lat && data.lat) { dupTarget.lat = data.lat; dupTarget.lng = data.lng; }
+      const target = customers.find(c => c.id === dupId);
+      if (!target) { showLongToast(NO_CUSTOMER_TEXT); return; }
+      const intent = {};
+      target.addresses = (target.addresses || []).concat(input.rows.map(r => applyAddressRow(null, r, points, intent)));
+      updateRepresentativePoint(target, false);
+      await finishFormSave(form, saveScreen(intent, '기존 고객사에 주소가 추가되었습니다'));
     }
-    await saveData();
-    renderAllMarkers();
-    renderListBody();
-    closeFormSheet();
-    showToast(choice === 'new' ? '고객사가 추가되었습니다' : '기존 고객사에 주소가 추가되었습니다');
   } catch (err) {
     console.error('submitForm dup choice error', err);
     showToast('저장 오류: ' + err.message);
@@ -5116,18 +5250,14 @@ async function _finishSubmitFormAfterDupChoice(choice, dupTarget, data) {
 async function deleteCustomer(id) {
   if (!confirm('정말 삭제하시겠습니까?')) return;
   const target = customers.find(c => c.id === id);
-  markDeleted(id);
+  if (!target) { showLongToast(NO_CUSTOMER_TEXT); return; }
   customers = customers.filter(c => c.id !== id);
-  if (target) {
-    trash.unshift({ ...target, deletedAt: new Date().toISOString() });
-    if (trash.length > 200) trash = trash.slice(0, 200);
-  }
+  trash.unshift({ ...target, deletedAt: new Date().toISOString() });
+  const saving = saveScreen({}, '삭제되었습니다 (휴지통에서 복원 가능)');
 
   closeDetailSheet();
-
   renderAllMarkers();
-  await saveData();
-  showToast('삭제되었습니다 (휴지통에서 복원 가능)');
+  await saving;
 }
 
 // ==================== DAILY LOG ====================
@@ -5196,44 +5326,33 @@ async function submitDailyLog() {
   if (!custId) { showToast('고객사를 선택하세요'); return; }
   if (!selectedLogType) { showToast('컨택 유형을 선택하세요'); return; }
   if (isSaving) { showToast('저장 처리 중입니다. 잠시 기다려주세요'); return; }
-  isSaving = true;
-
-  const memo = document.getElementById('daily-memo').value.trim();
+  const memoInput = document.getElementById('daily-memo');
+  const memo = memoInput.value.trim();
   const date = document.getElementById('daily-date-input').value || new Date().toISOString().slice(0, 10);
 
-  const idx = customers.findIndex(c => c.id === custId);
-  if (idx === -1) { isSaving = false; return; }
+  const c = customers.find(x => x.id === custId);
+  if (!c) { showLongToast(NO_CUSTOMER_TEXT); return; }
 
   const addrGroup = document.getElementById('daily-address-group');
   const addressId = (addrGroup && addrGroup.style.display !== 'none')
     ? (document.getElementById('daily-address-select').value || null)
     : null; // 주소가 1개뿐이면 굳이 물을 필요 없이 공용으로 기록
 
-  // 컨택이력 1건만 서버에 바로 반영 시도(전체 재조회+재업로드 생략, 빠름) - 실패/타임아웃이면
-  // 기존 전체저장 방식으로 폴백해서 유실 없이 저장을 보장한다.
-  let appended = false;
+  isSaving = true;
   try {
-    const result = await appendLogViaServer(custId, addressId, selectedLogType, date, memo);
-    appended = !!(result && result.ok);
-  } catch (e) {
-    console.error('appendLogViaServer error', e);
+    c.logs = (c.logs || []).concat([{ id: newId('log'), type: selectedLogType, date, memo, addressId }]);
+    const saving = saveScreen({}, '기록되었습니다');
+    renderTodayLogs();
+    const r = await saving;
+    // 결과를 기다리는 동안 다른 내용을 입력하기 시작했으면 지우지 않습니다.
+    if (r.result !== 'error' && document.getElementById('daily-customer').value === custId && memoInput.value.trim() === memo) {
+      memoInput.value = '';
+      selectedLogType = null;
+      ['visit','call','sms'].forEach(t => document.getElementById('ql-' + t).className = 'quick-log-btn');
+    }
+  } finally {
+    isSaving = false;
   }
-
-  if (!customers[idx].logs) customers[idx].logs = [];
-  customers[idx].logs.push({ type: selectedLogType, date, memo, addressId });
-
-  if (appended) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(customers)); // 서버엔 이미 반영됨 - 로컬만 맞춤
-  } else {
-    await saveData(); // 폴백: 기존 전체 재조회+병합+재업로드
-  }
-
-  document.getElementById('daily-memo').value = '';
-  selectedLogType = null;
-  ['visit','call','sms'].forEach(t => document.getElementById('ql-' + t).className = 'quick-log-btn');
-  renderTodayLogs();
-  showToast('기록되었습니다');
-  isSaving = false;
 }
 
 function renderTodayLogs() {
@@ -5553,6 +5672,7 @@ function openFolderContextMenu(folderId) {
 function closeFolderContextMenu() {
   document.getElementById('folder-context-menu-backdrop').style.display = 'none';
   document.getElementById('folder-context-menu-popup').style.display = 'none';
+  layerChanged();
 }
 
 function openFolderRenamePopup() {
@@ -5568,17 +5688,19 @@ function openFolderRenamePopup() {
 function closeFolderRenamePopup() {
   document.getElementById('folder-rename-backdrop').style.display = 'none';
   document.getElementById('folder-rename-popup').style.display = 'none';
+  layerChanged();
 }
 
-function confirmFolderRename() {
+async function confirmFolderRename() {
   const name = (document.getElementById('folder-rename-input').value || '').trim();
   if (!name) { showToast('폴더 이름을 입력해주세요'); return; }
   const f = manualFolders.find(x => x.id === contextMenuFolderId);
-  if (f) f.name = name;
   closeFolderRenamePopup();
-  saveData();
+  if (!f) { showLongToast('이름을 바꿀 폴더가 없습니다'); return; }
+  f.name = name;
+  const saving = saveScreen({}, '폴더 이름을 바꿨습니다');
   renderListBody();
-  showToast('폴더 이름을 바꿨습니다');
+  await saving;
 }
 
 function dissolveManualFolderFromMenu() {
@@ -5594,19 +5716,15 @@ function deleteManualFolderWithMembers() {
   const members = customers.filter(c => c.manualFolderId === folderId);
   closeFolderContextMenu();
   showGenericConfirm(`"${f.name}" 폴더와 안에 있는 고객사 ${members.length}개를 모두 삭제할까요? (휴지통에서 복원 가능)`, async () => {
-    const ids = members.map(c => c.id);
-    if (ids.length > 0) markManyDeleted(ids);
-    customers = customers.filter(c => c.manualFolderId !== folderId);
     const now = new Date().toISOString();
-    members.forEach(m => trash.unshift({ ...m, deletedAt: now }));
-    if (trash.length > 200) trash = trash.slice(0, 200);
-
+    const gone = customers.filter(c => c.manualFolderId === folderId);
+    customers = customers.filter(c => c.manualFolderId !== folderId);
+    gone.forEach(m => trash.unshift({ ...m, deletedAt: now }));
     manualFolders = manualFolders.filter(x => x.id !== folderId);
-    markFolderDeleted(folderId);
+    const saving = saveScreen({ [folderId]: { del: true } }, `폴더와 고객사 ${gone.length}개를 삭제했습니다 (휴지통에서 복원 가능)`);
     renderAllMarkers();
-    await saveData();
     renderListBody();
-    showToast(`폴더와 고객사 ${ids.length}개를 삭제했습니다 (휴지통에서 복원 가능)`);
+    await saving;
   });
 }
 
@@ -5637,26 +5755,27 @@ function renderFolderPickerList() {
 function closeFolderPicker() {
   document.getElementById('folder-picker-backdrop').style.display = 'none';
   document.getElementById('folder-picker-popup').style.display = 'none';
+  layerChanged();
 }
 
 function createManualFolderFromPicker() {
   const input = document.getElementById('folder-picker-new-name');
   const name = (input.value || '').trim();
   if (!name) { showToast('폴더 이름을 입력해주세요'); return; }
-  const folder = { id: 'mf_' + Date.now() + '_' + Math.random().toString(36).slice(2,6), name };
+  const folder = { id: newId('mf'), name };
   manualFolders.push(folder);
   assignSelectedToFolder(folder.id);
 }
 
-function assignSelectedToFolder(folderId) {
+async function assignSelectedToFolder(folderId) {
   selectedListIds.forEach(id => {
     const c = customers.find(x => x.id === id);
     if (c) { if (folderId) c.manualFolderId = folderId; else delete c.manualFolderId; }
   });
+  const saving = saveScreen({}, folderId ? '폴더로 이동했습니다' : '폴더에서 뺐습니다');
   closeFolderPicker();
   exitListSelectMode();
-  saveData();
-  showToast(folderId ? '폴더로 이동했습니다' : '폴더에서 뺐습니다');
+  await saving;
 }
 
 // ---- 상단 📁 아이콘: 빈 폴더 생성 전용 ----
@@ -5670,19 +5789,20 @@ function openFolderCreatePopup() {
 function closeFolderCreatePopup() {
   document.getElementById('folder-create-backdrop').style.display = 'none';
   document.getElementById('folder-create-popup').style.display = 'none';
+  layerChanged();
 }
 
-function createManualFolderStandalone() {
+async function createManualFolderStandalone() {
   const input = document.getElementById('folder-create-input');
   const name = (input.value || '').trim();
   if (!name) { showToast('폴더 이름을 입력해주세요'); return; }
-  const folder = { id: 'mf_' + Date.now() + '_' + Math.random().toString(36).slice(2,6), name };
+  const folder = { id: newId('mf'), name };
   manualFolders.push(folder);
-  saveData();
+  const saving = saveScreen({}, '폴더를 만들었습니다');
   renderListBody();
   input.value = '';
-  showToast('폴더를 만들었습니다');
   input.focus();
+  await saving;
 }
 
 // ---- 확인창을 브라우저 native confirm() 대신 자체 팝업으로 처리 ----
@@ -5696,12 +5816,14 @@ function showGenericConfirm(message, onConfirm) {
   pushNavGuard();
 }
 function genericConfirmCancel() {
+  layerChanged();
   document.getElementById('generic-confirm-backdrop').style.display = 'none';
   document.getElementById('generic-confirm-popup').style.display = 'none';
   genericConfirmCallback = null;
 }
 function genericConfirmOk() {
   const cb = genericConfirmCallback;
+  layerChanged();
   document.getElementById('generic-confirm-backdrop').style.display = 'none';
   document.getElementById('generic-confirm-popup').style.display = 'none';
   genericConfirmCallback = null;
@@ -5719,6 +5841,7 @@ function showNameDupChoice(message, onChoice) {
 }
 function nameDupChoose(choice) {
   const cb = nameDupCallback;
+  layerChanged();
   document.getElementById('name-dup-backdrop').style.display = 'none';
   document.getElementById('name-dup-popup').style.display = 'none';
   nameDupCallback = null;
@@ -5730,10 +5853,8 @@ function dissolveManualFolder(folderId) {
   showGenericConfirm('이 폴더를 해체할까요? 폴더 안 고객사는 미지정 상태로 남아요.', () => {
     customers.forEach(c => { if (c.manualFolderId === folderId) delete c.manualFolderId; });
     manualFolders = manualFolders.filter(f => f.id !== folderId);
-    markFolderDeleted(folderId);
-    saveData();
+    saveScreen({ [folderId]: { del: true } }, '폴더를 해체했습니다');
     renderListBody();
-    showToast('폴더를 해체했습니다');
   });
 }
 
@@ -5872,50 +5993,46 @@ async function confirmMergeCustomers() {
 
   rest.forEach(b => {
     a.addresses = [...(a.addresses || []), ...(b.addresses || [])];
-    a.contacts = [...(a.contacts || []), ...(b.contacts || [])];
+    if ((b.contacts || []).length) a.contacts = [...(a.contacts || []), ...b.contacts];
     a.logs = [...(a.logs || []), ...(b.logs || [])];
     if (!a.memo && b.memo) a.memo = b.memo;
     else if (a.memo && b.memo && a.memo !== b.memo) a.memo = a.memo + ' / ' + b.memo;
   });
   a.category = finalCategory;
-  const firstAddr = a.addresses.find(x => x.lat);
-  a.lat = firstAddr ? firstAddr.lat : a.lat;
-  a.lng = firstAddr ? firstAddr.lng : a.lng;
+  updateRepresentativePoint(a, false);
 
-  const restIds = new Set(rest.map(c => c.id));
-  // 배열에서 빼기 전에 삭제 기록을 먼저 남긴다(v6.04). 기록이 없으면 바로 아래 saveData() 의 병합 단계가
-  // 서버에 남아 있던 이 고객사를 "다른 사람이 방금 추가한 것"으로 보고 되살린다.
-  markManyDeleted([...restIds]);
-  customers = customers.filter(c => !restIds.has(c.id));
+  // 없어지는 고객사마다 어느 고객사로 합쳐지는지 알립니다.
+  const intent = {};
+  rest.forEach(b => { intent[b.id] = { into: a.id }; });
+  customers = customers.filter(c => !intent[c.id]);
   pendingMergeIds = [];
+  const saving = saveScreen(intent, targets.length + '개 고객사가 합쳐졌습니다');
 
   closeMergedChooser();
   exitListSelectMode();
   renderAllMarkers();
-  await saveData();
-  showToast(targets.length + '개 고객사가 합쳐졌습니다');
   openSheet('list-sheet');
+  await saving;
 }
 
 async function bulkDeleteSelected() {
   if (selectedListIds.size === 0) return;
   if (!confirm(selectedListIds.size + '개 고객사를 삭제하시겠습니까?')) return;
 
-  const ids = [...selectedListIds];
   const targets = customers.filter(c => selectedListIds.has(c.id));
-  markManyDeleted(ids);
   customers = customers.filter(c => !selectedListIds.has(c.id));
   const now = new Date().toISOString();
   targets.forEach(t => trash.unshift({ ...t, deletedAt: now }));
-  if (trash.length > 200) trash = trash.slice(0, 200);
+  const saving = saveScreen({}, targets.length + '개 삭제되었습니다 (휴지통에서 복원 가능)');
 
   exitListSelectMode();
   renderAllMarkers();
-  await saveData();
-  showToast(ids.length + '개 삭제되었습니다 (휴지통에서 복원 가능)');
+  await saving;
 }
 
 // ==================== TRASH (휴지통) ====================
+// 휴지통에 한 번에 표시하는 수입니다. 자료는 줄이지 않습니다.
+const TRASH_SHOW_LIMIT = 200;
 function renderTrashBody() {
   const body = document.getElementById('trash-body');
   const desc = document.getElementById('trash-count-desc');
@@ -5926,7 +6043,10 @@ function renderTrashBody() {
     return;
   }
 
-  body.innerHTML = trash.map(t => {
+  const recent = [...trash].sort((a, b) => String(b.deletedAt || '').localeCompare(String(a.deletedAt || ''))).slice(0, TRASH_SHOW_LIMIT);
+  const more = trash.length > recent.length
+    ? `<div style="font-size:12px;color:var(--text2);padding:4px 0;">전체 ${trash.length}건 가운데 최근 ${recent.length}건을 표시합니다</div>` : '';
+  body.innerHTML = more + recent.map(t => {
     const color = getCategoryColor(t.category);
     const catName = getCategoryName(t.category);
     const deletedDate = t.deletedAt ? t.deletedAt.slice(0,10) : '';
@@ -5945,28 +6065,33 @@ function renderTrashBody() {
 }
 
 async function restoreFromTrash(id) {
-  const idx = trash.findIndex(t => t.id === id);
-  if (idx === -1) return;
-  const item = trash[idx];
+  const item = trash.find(t => t.id === id);
+  if (!item) return;
   const { deletedAt, ...customerData } = item;
+  moveContactsToAddresses(customerData);
 
-  trash.splice(idx, 1);
+  trash = trash.filter(t => t.id !== id);
   customers.push(customerData);
-  unmarkDeleted(id);
+  const saving = saveScreen({}, '복원되었습니다');
 
   renderTrashBody();
   renderAllMarkers();
-  await saveData();
-  showToast('복원되었습니다');
+  await saving;
 }
 
+const PURGE_REFUSED_TEXT = {
+  'not-loaded': '서버의 자료를 받은 뒤에 영구 삭제할 수 있습니다',
+  'not-connected': '서버에 연결되어 있을 때만 영구 삭제할 수 있습니다',
+  waiting: '저장 대기 중인 내용이 모두 저장된 뒤에 영구 삭제할 수 있습니다',
+};
 async function permanentlyDeleteFromTrash(id) {
+  const can = saveQueue.canPurge();
+  if (!can.ok) { showLongToast(PURGE_REFUSED_TEXT[can.reason]); return; }
   if (!confirm('휴지통에서 영구적으로 삭제하시겠습니까? 복원할 수 없습니다.')) return;
-  markTrashPurged(id);
   trash = trash.filter(t => t.id !== id);
+  const saving = saveScreen({ [id]: { purge: true } }, '영구 삭제되었습니다');
   renderTrashBody();
-  await saveTrash();
-  showToast('영구 삭제되었습니다');
+  await saving;
 }
 function customerMatchesQuery(c, q) {
   if (!q) return true;
@@ -6108,60 +6233,82 @@ document.addEventListener('click', (e) => {
 });
 
 // ==================== CATEGORIES ====================
+// 분류 관리 창은 열 때 만든 사본만 고치고, 저장을 눌렀을 때 한 번에 반영합니다. 저장하지 않고 닫으면 사본을 버립니다.
+let categoryDraft = null;
+function openCategoryManager() {
+  categoryDraft = categories.map(cat => ({ ...cat }));
+  renderCategoryManager();
+}
+
 function renderCategoryManager() {
+  if (!categoryDraft) return;
   const list = document.getElementById('category-list');
-  list.innerHTML = categories.map((cat, i) => {
+  list.innerHTML = categoryDraft.map((cat, i) => {
     const isFixed = cat.id === UNCATEGORIZED_ID;
     return `
     <div class="category-row" data-idx="${i}">
       <span class="drag-handle">⠿</span>
       <div class="color-swatch" style="background:${cat.color}" onclick="openColorPicker(event, ${i})"></div>
-      <input class="category-name-input" value="${cat.name}" ${isFixed ? 'readonly style="opacity:0.6;"' : `onchange="categories[${i}].name = this.value"`}>
+      <input class="category-name-input" value="${escapeHtml(cat.name)}" ${isFixed ? 'readonly style="opacity:0.6;"' : `onchange="renameCategory(${i}, this.value)"`}>
       ${isFixed ? '<span style="width:24px; flex-shrink:0;"></span>' : `<button class="remove-btn" onclick="removeCategory(${i})">−</button>`}
     </div>`;
   }).join('');
 
-  setupDragReorder('category-list', '.category-row', () => categories, (newArr) => {
-    categories = newArr;
+  setupDragReorder('category-list', '.category-row', () => categoryDraft || [], (newArr) => {
+    if (!categoryDraft) return;
+    categoryDraft = newArr;
     renderCategoryManager();
   });
 }
 
+// 빈 이름은 반영하지 않고 앞의 이름을 유지합니다.
+function renameCategory(i, name) {
+  if (categoryDraft && categoryDraft[i] && name.trim()) categoryDraft[i].name = name.trim();
+}
+
 function moveCat(idx, dir) {
   const newIdx = idx + dir;
-  if (newIdx < 0 || newIdx >= categories.length) return;
-  const tmp = categories[idx];
-  categories[idx] = categories[newIdx];
-  categories[newIdx] = tmp;
+  if (!categoryDraft || newIdx < 0 || newIdx >= categoryDraft.length) return;
+  const tmp = categoryDraft[idx];
+  categoryDraft[idx] = categoryDraft[newIdx];
+  categoryDraft[newIdx] = tmp;
   renderCategoryManager();
 }
 
 function addCategory() {
-  categories.push({ id: 'c' + Date.now(), name: '새 분류', color: PALETTE[Math.floor(Math.random() * PALETTE.length)] });
+  if (!categoryDraft) return;
+  categoryDraft.push({ id: newId('c'), name: '새 분류', color: PALETTE[Math.floor(Math.random() * PALETTE.length)] });
   renderCategoryManager();
 }
 
 function removeCategory(i) {
-  if (categories.length <= 1) { showToast('최소 1개는 있어야 합니다'); return; }
-  if (categories[i] && categories[i].id === UNCATEGORIZED_ID) {
+  if (!categoryDraft) return;
+  if (categoryDraft.length <= 1) { showToast('최소 1개는 있어야 합니다'); return; }
+  if (categoryDraft[i] && categoryDraft[i].id === UNCATEGORIZED_ID) {
     showToast('미분류는 삭제할 수 없습니다');
     return;
   }
-  categories.splice(i, 1);
+  categoryDraft.splice(i, 1);
   renderCategoryManager();
 }
 
 async function saveCategories() {
+  if (!categoryDraft) return;
   // sync names from inputs
   document.querySelectorAll('.category-row').forEach((row, i) => {
     const inp = row.querySelector('.category-name-input');
-    if (inp && categories[i]) categories[i].name = inp.value.trim() || categories[i].name;
+    if (inp && categoryDraft[i] && !isSameInput(categoryDraft[i].name, inp.value)) renameCategory(i, inp.value);
   });
-  await saveCats();
+  // 뺀 분류에 속한 고객사는 서버가 「미분류」로 바꿉니다.
+  const left = new Set(categoryDraft.map(cat => cat.id)), intent = {};
+  categories.forEach(cat => { if (!left.has(cat.id)) intent[cat.id] = { del: true }; });
+  categories = categoryDraft;
+  categoryDraft = null;
+  const saving = saveScreen(intent, '분류가 저장되었습니다');
+  closeAllSheets();
   renderLegend();
   renderAllMarkers();
-  closeAllSheets();
-  showToast('분류가 저장되었습니다');
+  await saving;
 }
 
 // ==================== COLOR PICKER ====================
@@ -6171,7 +6318,7 @@ function openColorPicker(e, catIdx) {
   currentColorTarget = catIdx;
   pendingCustomColor = null;
   const cp = document.getElementById('color-picker');
-  const currentColor = categories[catIdx] ? categories[catIdx].color : '#000000';
+  const currentColor = categoryDraft && categoryDraft[catIdx] ? categoryDraft[catIdx].color : '#000000';
   cp.innerHTML = PALETTE.map(col =>
     `<div class="cp-swatch" style="background:${col}" onclick="pickColor('${col}')"></div>`
   ).join('') + `
@@ -6225,8 +6372,8 @@ function confirmCustomColor() {
 }
 
 function pickColor(col) {
-  if (currentColorTarget !== null) {
-    categories[currentColorTarget].color = col;
+  if (categoryDraft && categoryDraft[currentColorTarget]) {
+    categoryDraft[currentColorTarget].color = col;
     renderCategoryManager();
   }
   document.getElementById('color-picker').classList.remove('open');
@@ -6238,6 +6385,7 @@ document.addEventListener('click', () => {
 
 // ==================== SHEETS ====================
 function openSheet(id, arg1, arg2, arg3) {
+  layerChanged();
   document.getElementById('overlay').classList.add('open');
   document.getElementById(id).classList.add('open');
   pushNavGuard();
@@ -6251,7 +6399,7 @@ function openSheet(id, arg1, arg2, arg3) {
     renderListBody();
   }
   if (id === 'daily-sheet') setupDailySheet(arg1, arg2, arg3);
-  if (id === 'category-sheet') renderCategoryManager();
+  if (id === 'category-sheet') openCategoryManager();
   if (id === 'history-sheet') renderHistoryBody();
   if (id === 'remind-sheet') renderRemindList();
   if (id === 'trash-sheet') renderTrashBody();
@@ -6265,6 +6413,7 @@ function openSheet(id, arg1, arg2, arg3) {
 }
 
 function closeSheet(id) {
+  layerChanged();
   document.getElementById(id).classList.remove('open');
   const anyOpen = document.querySelectorAll('.bottom-sheet.open').length > 0;
   if (!anyOpen) document.getElementById('overlay').classList.remove('open');
@@ -6311,6 +6460,8 @@ function closeDailySheet() {
 }
 
 function closeAllSheets() {
+  layerChanged();
+  categoryDraft = null;
   document.querySelectorAll('.bottom-sheet').forEach(s => s.classList.remove('open'));
   document.getElementById('overlay').classList.remove('open');
 }
@@ -6321,6 +6472,7 @@ let backExiting = false;
 
 function pushNavGuard() {
   if (backExiting) return;
+  layerChanged(); // 창을 열 때마다 부르므로 여기서 연 시각을 함께 남깁니다
   history.pushState({ navGuard: true }, '', location.href);
 }
 
@@ -6333,43 +6485,51 @@ function isVisible(id) {
   return el.style.display === 'flex' || el.style.display === 'block';
 }
 
+// 열리고 닫히는 창의 목록입니다. 위에 떠 있는 것부터 적습니다. 뒤로가기 처리(closeTopmostLayer)와 「화면의 자료를
+// 바꿔도 되는지」(canReplaceScreen)가 이 목록 하나를 함께 씁니다. 새 창을 만들면 여기에 등록하고, 열 때 pushNavGuard,
+// 닫을 때 layerChanged 를 부릅니다.
+// auth-screen(구글 로그인 게이트)은 여기에 일부러 등록하지 않는다 - 뒤로가기로 닫히면
+// 인증을 건너뛰는 셈이 되기 때문이다. user-screen/lock-screen 도 같은 이유로 빠져 있다.
+const SCREEN_LAYERS = [
+  { id: 'exit-confirm-popup', close: () => cancelExitApp() },
+  { id: 'generic-confirm-popup', close: () => genericConfirmCancel() },
+  { id: 'name-dup-popup', close: () => closeNameDupPopup() },
+  { id: 'import-confirm-popup', close: () => cancelImport() },
+  { id: 'skipped-items-popup', close: () => dismissSkippedItems() },
+  { id: 'folder-create-popup', close: () => closeFolderCreatePopup() },
+  { id: 'folder-rename-popup', close: () => closeFolderRenamePopup() },
+  { id: 'folder-context-menu-popup', close: () => closeFolderContextMenu() },
+  { id: 'folder-picker-popup', close: () => closeFolderPicker() },
+  { id: 'merged-pin-overlay', close: () => closeMergedChooser() },
+  { id: 'color-picker', close: () => document.getElementById('color-picker').classList.remove('open') },
+  { id: 'address-search-overlay', close: () => closeAddressSearch() },
+  { id: 'route-picker', close: () => closeRoutePicker() },
+  // 이동 경로 패널은 지도 위에 계속 열어 두고 쓰므로, 화면의 자료를 바꾸는 것을 막지 않습니다.
+  { id: 'route-panel', close: () => toggleRoutePanel(), panel: true },
+  // 바텀시트 (각 시트 고유의 복귀 로직 사용 - 예: 상세->목록, 폼->상세 등)
+  { id: 'detail-sheet', close: () => closeDetailSheet(), sheet: true },
+  { id: 'form-sheet', close: () => closeFormSheet(), sheet: true },
+  { id: 'daily-sheet', close: () => closeDailySheet(), sheet: true },
+  { id: 'list-sheet', close: () => closeAllSheets(), sheet: true },
+  { id: 'category-sheet', close: () => closeAllSheets(), sheet: true },
+  { id: 'settings-sheet', close: () => closeAllSheets(), sheet: true },
+  { id: 'history-sheet', close: () => closeAllSheets(), sheet: true },
+  { id: 'remind-sheet', close: () => closeAllSheets(), sheet: true },
+  { id: 'pdf-options-sheet', close: () => closeAllSheets(), sheet: true },
+  { id: 'reimport-sheet', close: () => closeAllSheets(), sheet: true },
+  { id: 'trash-sheet', close: () => closeAllSheets(), sheet: true },
+];
+function isAnyLayerOpen() { return SCREEN_LAYERS.some(l => !l.panel && isVisible(l.id)); }
+
 function closeTopmostLayer() {
-  // auth-screen(구글 로그인 게이트)은 여기에 일부러 등록하지 않는다 - 뒤로가기로 닫히면
-  // 인증을 건너뛰는 셈이 되기 때문이다. user-screen/lock-screen 도 같은 이유로 빠져 있다.
-  // 위에 떠 있는 팝업/오버레이류부터 우선 처리 (표시 순서상 가장 위에 있는 것들)
-  if (isVisible('exit-confirm-popup')) { cancelExitApp(); return true; }
-  if (isVisible('generic-confirm-popup')) { genericConfirmCancel(); return true; }
-  if (isVisible('name-dup-popup')) { closeNameDupPopup(); return true; }
-  if (isVisible('folder-create-popup')) { closeFolderCreatePopup(); return true; }
-  if (isVisible('folder-rename-popup')) { closeFolderRenamePopup(); return true; }
-  if (isVisible('folder-context-menu-popup')) { closeFolderContextMenu(); return true; }
-  if (isVisible('folder-picker-popup')) { closeFolderPicker(); return true; }
-  if (isVisible('merged-pin-overlay')) { closeMergedChooser(); return true; }
-  if (isVisible('color-picker')) { document.getElementById('color-picker').classList.remove('open'); return true; }
-  if (isVisible('address-search-overlay')) { closeAddressSearch(); return true; }
-  if (isVisible('route-picker')) { closeRoutePicker(); return true; }
-  if (isVisible('route-panel')) { toggleRoutePanel(); return true; }
+  const popup = SCREEN_LAYERS.find(l => !l.sheet && isVisible(l.id));
+  if (popup) { popup.close(); return true; }
 
   // 목록 화면에서 선택 모드 중이면 선택 해제부터
   if (listSelectMode) { exitListSelectMode(); return true; }
 
-  // 바텀시트 (각 시트 고유의 복귀 로직 사용 - 예: 상세->목록, 폼->상세 등)
-  const sheetCloseMap = {
-    'detail-sheet': closeDetailSheet,
-    'form-sheet': closeFormSheet,
-    'daily-sheet': closeDailySheet,
-    'list-sheet': closeAllSheets,
-    'category-sheet': closeAllSheets,
-    'settings-sheet': closeAllSheets,
-    'history-sheet': closeAllSheets,
-    'remind-sheet': closeAllSheets,
-    'pdf-options-sheet': closeAllSheets,
-    'reimport-sheet': closeAllSheets,
-    'trash-sheet': closeAllSheets,
-  };
-  for (const id in sheetCloseMap) {
-    if (isVisible(id)) { sheetCloseMap[id](); return true; }
-  }
+  const sheet = SCREEN_LAYERS.find(l => l.sheet && isVisible(l.id));
+  if (sheet) { sheet.close(); return true; }
 
   return false; // 더 닫을 게 없음 = 지도 첫 화면
 }
@@ -6380,6 +6540,7 @@ function showExitConfirm() {
 }
 
 function cancelExitApp() {
+  layerChanged();
   document.getElementById('exit-confirm-backdrop').style.display = 'none';
   document.getElementById('exit-confirm-popup').style.display = 'none';
   pushNavGuard(); // 다시 뒤로가기를 트랩해서, 실수로 앱이 꺼지지 않게 함
@@ -6408,7 +6569,7 @@ window.addEventListener('popstate', function() {
 });
 
 // 앱 로드 시 뒤로가기를 가로챌 수 있도록 기준 상태를 하나 쌓아둔다
-window.addEventListener('load', () => { pushNavGuard(); });
+window.addEventListener('load', () => { pushNavGuard(); layerChangedAt = 0; });
 
 // ==================== EXPORT/IMPORT ====================
 function updateOwnerLabel() {
@@ -6446,23 +6607,375 @@ function exportData() {
   }
 }
 
+// ==================== 자료 파일 가져오기 ====================
+// 파일에 있는 고객사와 분류만 추가하거나 갱신합니다. 파일에 없는 고객사 · 주소 · 이력 · 분류는 그대로 둡니다.
+// 파일을 읽기 시작한 때부터 저장 함수를 부를 때까지 importState 가 있으며, 그동안 화면의 자료를 새것으로 바꾸지 않습니다.
+let importState = null;      // { data: 파일 내용, shown: 확인 창에 보인 새 고객사 번호 }
+const IMPORT_FORMAT_TEXT = '파일 형식이 올바르지 않습니다';
+
 function importData(e) {
   const file = e.target.files[0];
   if (!file) return;
-  showGenericConfirm('현재 데이터를 파일 내용으로 완전히 덮어씁니다. 계속할까요?', () => {
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      try {
-        const data = JSON.parse(ev.target.result);
-        if (data.customers) customers = data.customers;
-        if (data.categories) { categories = data.categories; ensureUncategorized(); }
-        saveData(); saveCats();
-        renderAllMarkers(); renderLegend();
-        showToast('데이터를 가져왔습니다');
-      } catch { showToast('파일 형식이 올바르지 않습니다'); }
-    };
-    reader.readAsText(file);
+  e.target.value = ''; // 같은 파일을 다시 고를 수 있게 비웁니다
+  if (isSaving || importState) { showLongToast('다른 저장을 처리하는 중입니다. 잠시 뒤 다시 가져와주세요'); return; }
+  const state = importState = { data: null, shown: [] };
+  closeAllSheets();
+  const reader = new FileReader();
+  const stop = (text) => { if (importState === state) importState = null; showLongToast(text); };
+  reader.onerror = () => stop('파일을 읽지 못했습니다');
+  reader.onload = (ev) => {
+    if (importState !== state) return;
+    let plan;
+    try {
+      state.data = readImportFile(ev.target.result);
+      plan = planImport(state.data);
+    } catch (err) {
+      console.error('import error', err);
+      stop(IMPORT_FORMAT_TEXT);
+      return;
+    }
+    showImportConfirm(plan);
+  };
+  reader.readAsText(file);
+}
+
+const IMPORT_TEXT_FIELDS = {
+  customer: ['name', 'owner', 'category', 'memo', 'manualFolderId', 'createdAt'],
+  address: ['label', 'address', 'detail', 'contactName', 'contactPhone'],
+  log: ['addressId', 'type', 'date', 'memo'],
+  category: ['name', 'color'],
+};
+// 파일을 읽고 모양을 확인합니다. 하나라도 어긋나면 오류를 내며, 그때는 아무것도 바꾸지 않습니다.
+function readImportFile(text) {
+  const data = JSON.parse(text);
+  const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const need = (ok, what) => { if (!ok) throw new Error('import-format ' + what); };
+  const list = (v, what) => {
+    if (v === undefined || v === null) return [];
+    need(Array.isArray(v) && v.every(isObject), what);
+    return v;
+  };
+  // 숫자로 적힌 글자 항목은 글자로 맞춥니다.
+  const texts = (o, kind) => IMPORT_TEXT_FIELDS[kind].forEach(f => {
+    if (typeof o[f] === 'number') o[f] = String(o[f]);
+    need(o[f] === undefined || o[f] === null || typeof o[f] === 'string', kind + ' ' + f);
   });
+  const ids = (rows, what, required) => {
+    const seen = new Set();
+    rows.forEach(o => {
+      if (StorageRules.isEmpty(o.id)) { need(!required, what + ' id'); delete o.id; return; }
+      need(StorageRules.validId(o.id) && !seen.has(o.id), what + ' id');
+      seen.add(o.id);
+    });
+  };
+  need(isObject(data) && (Array.isArray(data.customers) || Array.isArray(data.categories)), 'file');
+  const out = { customers: list(data.customers, 'customers'), categories: list(data.categories, 'categories') };
+  ids(out.customers, 'customer', true);
+  ids(out.categories, 'category', true);
+  out.categories.forEach(k => texts(k, 'category'));
+  out.customers.forEach(c => {
+    texts(c, 'customer');
+    c.addresses = list(c.addresses, 'addresses');
+    c.logs = list(c.logs, 'logs');
+    c.contacts = list(c.contacts, 'contacts');
+    ids(c.addresses, 'address');
+    ids(c.logs, 'log');
+    c.addresses.forEach(a => {
+      texts(a, 'address');
+      ['lat', 'lng'].forEach(f => {
+        if (StorageRules.isEmpty(a[f])) return;
+        a[f] = Number(a[f]);
+        need(isFinite(a[f]), 'address ' + f);
+      });
+    });
+    c.logs.forEach(l => texts(l, 'log'));
+  });
+  // 번호 없는 이력의 번호를 내용으로 계산합니다. 같은 파일을 다시 가져와도 같은 번호가 나옵니다. 지금 자료의 이력은
+  // 넘기지 않습니다. 넘기면 주소를 분리한 뒤의 자료에서 오류가 납니다.
+  const noId = [];
+  out.customers.forEach(c => c.logs.forEach(l => { if (!l.id) noId.push({ cid: c.id, log: l }); }));
+  StorageRules.logIds(noId.map(({ cid, log }) => ({ cid, addressId: log.addressId, type: log.type, date: log.date, memo: log.memo })))
+    .forEach((id, i) => { noId[i].log.id = id; });
+  return out;
+}
+
+function addressTitle(a) { return a.address || a.label || a.contactName || '(내용 없음)'; }
+
+// 지금 화면 자료의 사본에 파일을 반영해 봅니다. 화면은 바꾸지 않습니다. 반영한 자료를 저장할 수 없으면 오류를 냅니다.
+// { next: 반영한 자료, intent, skipped: 건너뛴 항목, added: 새 고객사, changed · newAddresses · newCategories: 건수 }
+function planImport(file) {
+  const current = { customers, categories, routeHistory, trash, manualFolders };
+  const next = StorageRules.clone(current);
+  const data = StorageRules.clone(file);
+  const plan = { next, intent: {}, skipped: [], added: [], changed: 0, newAddresses: 0, newCategories: 0 };
+  const skip = (c, item, reason) => plan.skipped.push({ customer: c.name || '', item, reason });
+  const setPoint = (a, from) => {
+    a.lat = from.lat; a.lng = from.lng;
+    if (a.address) plan.intent[a.id] = { geo: a.address };
+  };
+  const hasPoint = a => !StorageRules.isEmpty(a.lat) && !StorageRules.isEmpty(a.lng);
+
+  data.categories.forEach(k => {
+    const mine = next.categories.find(x => x.id === k.id);
+    if (!mine) { next.categories.push({ id: k.id, name: k.name || '이름 없음', color: k.color || PALETTE[0] }); plan.newCategories++; return; }
+    if (k.name) mine.name = k.name;
+    if (k.color) mine.color = k.color;
+  });
+
+  // 주소와 이력의 번호가 지금 어느 고객사에 있는지 적습니다. 번호가 두 고객사에 겹치면 저장할 수 없습니다.
+  const addrOwner = new Map(), logOwner = new Map();
+  const own = c => {
+    (c.addresses || []).forEach(a => addrOwner.set(a.id, c.id));
+    (c.logs || []).forEach(l => logOwner.set(l.id, c.id));
+  };
+  next.customers.concat(next.trash).forEach(own);
+  const elsewhere = (owner, id, cid) => owner.has(id) && owner.get(id) !== cid;
+  const inTrash = new Set(next.trash.map(c => c.id));
+  const folders = new Set(next.manualFolders.map(f => f.id));
+
+  data.customers.forEach(c => {
+    if (inTrash.has(c.id)) { skip(c, '고객사', '휴지통에 있음'); return; }
+    let mine = next.customers.find(x => x.id === c.id);
+    const isNew = !mine;
+    if (isNew) {
+      // 화면에 없는 고객사의 주소나 이력이 다른 고객사에 있으면 병합되었거나 분리된 것입니다.
+      if (c.addresses.some(a => a.id && elsewhere(addrOwner, a.id, c.id)) || c.logs.some(l => elsewhere(logOwner, l.id, c.id))) {
+        skip(c, '고객사', '다른 고객사에 있음');
+        return;
+      }
+      mine = { id: c.id, owner: c.owner, lat: c.lat, lng: c.lng, createdAt: new Date().toISOString(), addresses: [], logs: [] };
+      next.customers.push(mine);
+      plan.added.push({ id: c.id, name: c.name || '(이름 없음)' });
+    }
+    const title = { name: mine.name || c.name };
+
+    // 파일에 적힌 항목만 바꿉니다. 이미 있는 고객사의 소유자는 바꾸지 않습니다. 없어진 폴더로 옮기지 않습니다.
+    const { id, owner, addresses, logs, contacts, lat, lng, deletedAt, ...values } = c;
+    if (!isNew && values.manualFolderId && !folders.has(values.manualFolderId)) delete values.manualFolderId;
+    if (!isNew && !(values.name || '').trim()) delete values.name;
+    Object.assign(mine, values);
+    mine.addresses = mine.addresses || [];
+    mine.logs = mine.logs || [];
+
+    let moved = false;
+    const skippedAddresses = new Set();
+    addresses.forEach(a => {
+      if (a.id && elsewhere(addrOwner, a.id, c.id)) {
+        skippedAddresses.add(a.id);
+        skip(title, addressTitle(a), '다른 고객사에 있음');
+        return;
+      }
+      const same = a.id ? mine.addresses.find(x => x.id === a.id)
+        : mine.addresses.find(x => IMPORT_TEXT_FIELDS.address.every(f => StorageRules.eq(x[f], a[f])));
+      const point = hasPoint(a) ? { lat: a.lat, lng: a.lng } : null;
+      const { id: fileId, lat: fileLat, lng: fileLng, ...fields } = a;
+      if (!same) {
+        const fresh = { id: a.id || newId('addr'), ...fields, lat: null, lng: null };
+        if (point) setPoint(fresh, point);
+        mine.addresses.push(fresh);
+        addrOwner.set(fresh.id, c.id);
+        if (!isNew) plan.newAddresses++;
+        return;
+      }
+      const changed = 'address' in fields && !StorageRules.eq(same.address, fields.address);
+      Object.assign(same, fields);
+      if (changed) { moved = true; same.lat = null; same.lng = null; }
+      if (point && (changed || !StorageRules.eq(same.lat, point.lat) || !StorageRules.eq(same.lng, point.lng))) setPoint(same, point);
+    });
+
+    logs.forEach(l => {
+      if (elsewhere(logOwner, l.id, c.id) || (l.addressId && skippedAddresses.has(l.addressId))) {
+        skip(title, [l.date, REIMPORT_LOG_TYPE_LABEL[l.type] || l.type].filter(Boolean).join(' ') || '컨택 이력', '다른 고객사에 있음');
+        return;
+      }
+      const same = mine.logs.find(x => x.id === l.id);
+      if (same) Object.assign(same, l);
+      else { mine.logs.push(l); logOwner.set(l.id, c.id); }
+    });
+
+    if (contacts.length) {
+      const have = mine.contacts || [];
+      mine.contacts = have.concat(contacts.filter(ct => !have.some(x => StorageRules.eq(x, ct))));
+      moveContactsToAddresses(mine);
+    }
+    updateRepresentativePoint(mine, moved);
+  });
+
+  const before = StorageRules.flatten(current), after = StorageRules.flatten(next);
+  const touched = new Set();
+  ['cust', 'addr', 'log'].forEach(t => Object.keys(after[t]).forEach(id => {
+    if (!StorageRules.eq(before[t][id], after[t][id])) touched.add(t === 'cust' ? id : after[t][id].cid);
+  }));
+  plan.added.forEach(c => touched.delete(c.id));
+  plan.changed = touched.size;
+  return plan;
+}
+
+function showImportConfirm(plan) {
+  importState.shown = plan.added.map(c => c.id);
+  document.getElementById('import-confirm-added').textContent = `새로 추가되는 고객사 ${plan.added.length}곳`;
+  const names = document.getElementById('import-confirm-names');
+  fillRows(names, plan.added.map(c => [c.name]));
+  names.style.display = plan.added.length ? 'block' : 'none';
+  document.getElementById('import-confirm-warning').style.display = plan.added.length ? 'block' : 'none';
+  fillRows(document.getElementById('import-confirm-counts'), [
+    [`내용이 달라지는 기존 고객사 ${plan.changed}곳`],
+    [`기존 고객사에 추가되는 주소 ${plan.newAddresses}개`],
+    [`새로 추가되는 분류 ${plan.newCategories}개`],
+    [`건너뛰는 항목 ${plan.skipped.length}건`],
+  ]);
+  document.getElementById('import-confirm-backdrop').style.display = 'block';
+  document.getElementById('import-confirm-popup').style.display = 'block';
+  pushNavGuard();
+}
+
+// 줄마다 칸을 만들어 넣습니다. 값은 글자로만 넣습니다(HTML 로 해석되지 않습니다).
+function fillRows(el, rows, widths) {
+  el.textContent = '';
+  rows.forEach(cells => {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.gap = '8px';
+    row.style.padding = '3px 0';
+    cells.forEach((text, i) => {
+      const cell = document.createElement('span');
+      cell.style.flex = widths ? widths[i] : '1';
+      cell.style.minWidth = '0';
+      cell.textContent = text;
+      row.appendChild(cell);
+    });
+    el.appendChild(row);
+  });
+}
+
+function closeImportConfirm() {
+  document.getElementById('import-confirm-backdrop').style.display = 'none';
+  document.getElementById('import-confirm-popup').style.display = 'none';
+  layerChanged();
+}
+function cancelImport() {
+  closeImportConfirm();
+  importState = null;
+}
+
+async function confirmImport() {
+  if (!importState || !importState.data) return;
+  if (isSaving) { showToast('저장 처리 중입니다. 잠시 기다려주세요'); return; }
+  // 확인 창을 연 뒤에 저장한 값이 되돌아가지 않게, 지금 화면의 자료로 다시 계산합니다.
+  let plan;
+  try { plan = planImport(importState.data); } catch (err) {
+    console.error('import error', err);
+    cancelImport();
+    showLongToast('파일 내용을 반영할 수 없어 아무것도 바꾸지 않았습니다');
+    return;
+  }
+  const ids = plan.added.map(c => c.id), shown = importState.shown;
+  if (ids.length !== shown.length || ids.some((id, i) => id !== shown[i])) {
+    showImportConfirm(plan);
+    showLongToast('새로 추가되는 고객사가 달라졌습니다. 다시 확인해주세요');
+    return;
+  }
+  closeImportConfirm();
+  isSaving = true;
+  try {
+    const failedBefore = new Set(saveQueue.failedList().map(r => r.id));
+    customers = plan.next.customers;
+    categories = plan.next.categories;
+    const saving = saveScreen(plan.intent, null, { quiet: true });
+    importState = null;
+    renderAllMarkers();
+    renderLegend();
+    const r = await saving;
+    if (!r.damaged) showLongToast(importResultText(r.result, failedBefore));
+  } catch (err) {
+    console.error('import error', err);
+    showLongToast(SAVE_RESULT_TEXT.error);
+  } finally {
+    importState = null;
+    isSaving = false;
+  }
+  skippedOnScreen.push(...plan.skipped);
+  requestSkippedItems();
+}
+// 일부만 저장되지 않았을 수 있으므로 전체가 실패한 것으로 안내하지 않습니다.
+function importResultText(result, failedBefore) {
+  if (result === 'saved') return '데이터를 가져왔습니다';
+  if (result === 'asking') return '가져온 내용 가운데 일부는 상대가 먼저 고쳐 확인이 필요합니다. 나머지는 저장됩니다';
+  if (result === 'failed') {
+    const fresh = saveQueue.failedList().filter(r => !failedBefore.has(r.id));
+    return fresh.length && fresh.every(isSkippedRecord) ? '데이터를 가져왔습니다. 건너뛴 항목이 있습니다' : '가져온 내용 가운데 일부를 저장하지 못했습니다';
+  }
+  return SAVE_RESULT_TEXT[result];
+}
+
+// ── 건너뛴 항목 ──
+// 가져오기에서 추가하지 않은 항목을 알립니다. 화면에서 건너뛴 것(skippedOnScreen)과, 삭제되었거나 병합된 것이라 서버가
+// 거부한 것(저장하지 못한 내용 가운데 isSkippedRecord)을 함께 표시합니다.
+let skippedOnScreen = [];
+let skippedShown = null;            // 지금 창에 표시한 서버 거부 건의 번호
+const skippedDismissed = new Set(); // 뒤로가기로 닫은 건. 앱을 다시 열 때까지 다시 표시하지 않습니다
+let skippedTimer = null;
+
+// 저장하지 못한 내용 가운데, 병합 · 영구 삭제 · 삭제된 것을 다시 추가하려다 거부된 것만 고릅니다. 그 밖의 건은 사용자가
+// 입력한 내용이 들어 있을 수 있으므로 고르지 않습니다. 「확인」을 누르면 지워지기 때문입니다.
+function isSkippedRecord(r) {
+  const ops = r.ops || [], items = r.items || [];
+  if (r.account !== approvedEmail || !ops.length || !ops.every(o => o.k === 'add')) return false;
+  if (items.some(isRefusedCustomer)) return true;
+  return items.length > 0 && items.every(x => (x.t === 'addr' || x.t === 'cat') && x.k === 'add' && x.reason === 'deleted');
+}
+function isRefusedCustomer(x) {
+  return x.t === 'cust' && x.k === 'add' && x.reason === 'exists' && !!x.current
+    && [StorageRules.MERGED, StorageRules.PURGED, StorageRules.TRASH].indexOf(x.current.status) !== -1;
+}
+function skippedRows(r) {
+  const reasons = { [StorageRules.MERGED]: '병합됨', [StorageRules.PURGED]: '영구 삭제됨', [StorageRules.TRASH]: '휴지통에 있음' };
+  const rowOf = x => (r.ops.find(o => o.t === x.t && o.id === x.id) || {}).row || {};
+  const line = (r.lines || []).find(l => l.customer) || {};
+  const refused = r.items.filter(isRefusedCustomer);
+  if (refused.length) return refused.map(x => ({ customer: rowOf(x).name || line.customer || '', item: '고객사', reason: reasons[x.current.status] }));
+  return r.items.map(x => {
+    const row = rowOf(x);
+    if (x.t === 'cat') return { customer: '', item: row.name || '', reason: '삭제된 분류' };
+    const c = customers.find(k => k.id === row.cid);
+    return { customer: c ? c.name : line.customer || '', item: addressTitle(row), reason: '삭제된 주소' };
+  });
+}
+
+// 다른 창이 열려 있거나 저장을 처리하는 중이면 모두 끝난 뒤에 표시합니다.
+function requestSkippedItems() {
+  if (showSkippedItems() || skippedTimer) return;
+  skippedTimer = setInterval(() => { if (showSkippedItems()) { clearInterval(skippedTimer); skippedTimer = null; } }, 500);
+}
+// 더 기다릴 것이 없으면 true 를 돌려줍니다.
+function showSkippedItems() {
+  const records = saveQueue.failedList().filter(r => isSkippedRecord(r) && !skippedDismissed.has(r.id));
+  if (!records.length && !skippedOnScreen.length) return true;
+  if (!map || activeSaves || !canReplaceScreen() || isVisible('lock-screen') || isVisible('user-screen')) return false;
+  const rows = skippedOnScreen.concat(...records.map(skippedRows));
+  skippedOnScreen = [];
+  skippedShown = records.map(r => r.id);
+  fillRows(document.getElementById('skipped-items-list'), rows.map(x => [x.customer, x.item, x.reason]), ['1.2', '1.4', '1']);
+  document.getElementById('skipped-items-backdrop').style.display = 'block';
+  document.getElementById('skipped-items-popup').style.display = 'block';
+  pushNavGuard();
+  return true;
+}
+function closeSkippedItems() {
+  document.getElementById('skipped-items-backdrop').style.display = 'none';
+  document.getElementById('skipped-items-popup').style.display = 'none';
+  skippedShown = null;
+  layerChanged();
+  requestSkippedItems(); // 창이 열려 있는 동안 새로 생긴 것이 있으면 이어서 표시합니다
+}
+// 「확인」을 누르면 이 창에 표시한 건만 지웁니다.
+function confirmSkippedItems() {
+  (skippedShown || []).forEach(id => { if (!saveQueue.removeFailed(id)) skippedDismissed.add(id); });
+  closeSkippedItems();
+}
+function dismissSkippedItems() {
+  (skippedShown || []).forEach(id => skippedDismissed.add(id));
+  closeSkippedItems();
 }
 
 // ==================== EXCEL 스타일 공용 헬퍼 (작업 E/I: 디자인 통일·카드형 재작업, 2026-07) ====================
@@ -7303,29 +7816,148 @@ function renderReimportPreview(diff) {
   document.getElementById('reimport-body').innerHTML = groups.join('') + footer;
 }
 
-// 새 주소 배열 생성 + 지오코딩 (신규 고객사 추가 / 이름중복 병합 양쪽에서 공용)
-async function _buildNewAddressesWithGeocode(addresses) {
+// 엑셀에서 고른 항목만 남깁니다. 미리보기를 연 뒤의 화면 자료로 다시 계산한 결과(diff)에 씁니다.
+function _pickReimportItems(diff, checkedKeys, ncChoices) {
+  const checked = (kind, list) => list.filter(x => checkedKeys[kind].has(_reimportItemKey(kind, x)));
+  const named = diff.nameConflicts.map(c => ({ c, choice: ncChoices.get(_reimportItemKey('nameConflict', c)) }));
+  return {
+    added: checked('added', diff.addedCustomers).concat(named.filter(x => x.choice === 'new').map(x => x.c)),
+    merged: named.filter(x => x.choice === 'merge').map(x => x.c),
+    changed: checked('changed', diff.customerChanges),
+    conflicts: checked('conflict', diff.conflicts),
+    addrDeleted: checked('addrDeleted', diff.addressDeletions),
+    deleted: checked('deleted', diff.deletedCustomers),
+  };
+}
+
+// 고른 항목에서 좌표를 구해야 하는 주소 글자를 모읍니다.
+function _reimportAddressTexts(picked) {
   const out = [];
-  for (const a of addresses) {
-    let lat = null, lng = null;
-    if (a.address) {
-      try { const geo = await geocodeAddress(a.address); if (geo) { lat = geo.lat; lng = geo.lng; } } catch (e) { /* 지오코딩 실패해도 주소 자체는 추가 */ }
-    }
-    out.push({ id: 'addr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), label: a.label, address: a.address, detail: a.detail, contactName: a.contactName, contactPhone: a.contactPhone, lat, lng });
-  }
+  picked.added.concat(picked.merged).forEach(c => c.addresses.forEach(a => out.push(a.address)));
+  picked.changed.concat(picked.conflicts).forEach(c => {
+    (c.addedAddresses || []).forEach(a => out.push(a.address));
+    (c.modifiedAddresses || []).forEach(a => { if (a.changes.address) out.push(a.changes.address.new); });
+  });
   return out;
 }
-// logs[].addressIndex(같은 행에서 만들어진 주소의 배열 인덱스)를 실제 생성된 주소 id로 연결
-function _buildLogsForNewAddresses(logsSrc, newAddresses) {
-  return (logsSrc || []).map(l => ({
-    type: l.type, date: l.date, memo: l.memo,
-    addressId: (l.addressIndex >= 0 && newAddresses[l.addressIndex]) ? newAddresses[l.addressIndex].id : undefined,
+
+// 고른 항목을 지금 화면 자료의 사본에 반영합니다. 화면은 바꾸지 않습니다. { next, intent, skipped, count }
+function _planReimport(picked, points) {
+  const next = StorageRules.clone({ customers, categories, routeHistory, trash, manualFolders });
+  const intent = {}, skipped = [];
+  const count = { added: 0, addedAddr: 0, modified: 0, deletedAddr: 0, deletedCust: 0, addedLog: 0, merged: 0 };
+  const find = id => next.customers.find(x => x.id === id);
+  // 대표 좌표를 다시 구할 고객사. 값은 주소를 바꾸거나 뺐는지입니다. 한 고객사에 삭제 · 수정 · 추가가 함께 있을 수
+  // 있으므로 모두 반영한 뒤 고객사마다 한 번만 구합니다.
+  const affected = new Map();
+  const touch = (id, moved) => affected.set(id, !!moved || !!affected.get(id));
+
+  const newAddress = (a) => {
+    const row = { id: newId('addr'), label: a.label, address: a.address, detail: a.detail, contactName: a.contactName, contactPhone: a.contactPhone, lat: null, lng: null };
+    const point = points.get(a.address);
+    if (point) { row.lat = point.lat; row.lng = point.lng; intent[row.id] = { geo: a.address }; }
+    return row;
+  };
+  // logs[].addressIndex(같은 행에서 만들어진 주소의 위치)를 실제 주소 번호로 잇습니다.
+  const newLogs = (logs, addresses) => (logs || []).map(l => ({
+    id: newId('log'), type: l.type, date: l.date, memo: l.memo,
+    addressId: (l.addressIndex >= 0 && addresses[l.addressIndex]) ? addresses[l.addressIndex].id : null,
   }));
+  const applyChanges = (target, c) => {
+    if (c.custChanges.name) target.name = c.custChanges.name.new;
+    if (c.custChanges.owner) target.owner = c.custChanges.owner.new;
+    if (c.custChanges.category) target.category = _categoryIdByName(c.custChanges.category.new, next.categories);
+    if (c.custChanges.memo) target.memo = c.custChanges.memo.new;
+    c.modifiedAddresses.forEach(a => {
+      const addr = (target.addresses || []).find(x => x.id === a.addressId);
+      if (!addr) return;
+      Object.keys(a.changes).forEach(f => { addr[f] = a.changes[f].new; });
+      if (!a.changes.address) return;
+      // 주소가 바뀌었는데 좌표를 구하지 못했으면 비웁니다. 새 주소에 이전 위치의 핀이 표시되지 않게 하기 위함입니다.
+      const point = points.get(addr.address);
+      addr.lat = point ? point.lat : null;
+      addr.lng = point ? point.lng : null;
+      if (point) intent[addr.id] = { geo: addr.address };
+      touch(target.id, true);
+    });
+    if (c.addedAddresses.length) {
+      target.addresses = (target.addresses || []).concat(c.addedAddresses.map(newAddress));
+      touch(target.id, false);
+    }
+  };
+
+  picked.added.forEach(c => {
+    const addresses = c.addresses.map(newAddress), logs = newLogs(c.logs, addresses);
+    const fresh = {
+      id: newId('cst'),
+      name: c.name, category: _categoryIdByName(c.categoryName, next.categories), memo: c.memo, addresses,
+      owner: (c.owner === '정열' || c.owner === '태일') ? c.owner : (currentUser || '태일'),
+      logs, createdAt: new Date().toISOString(),
+    };
+    updateRepresentativePoint(fresh, true);
+    next.customers.push(fresh);
+    count.added++;
+    count.addedLog += logs.length;
+  });
+
+  picked.merged.forEach(c => {
+    const target = find(c.matchedCustomerId);
+    if (!target) { skipped.push(`'${c.name}' — 주소를 추가할 '${c.matchedCustomerName}'을 찾을 수 없어 건너뜀`); return; }
+    const addresses = c.addresses.map(newAddress), logs = newLogs(c.logs, addresses);
+    target.addresses = (target.addresses || []).concat(addresses);
+    target.logs = (target.logs || []).concat(logs);
+    touch(target.id, false);
+    count.addedAddr += addresses.length;
+    count.addedLog += logs.length;
+    count.merged++;
+  });
+
+  picked.changed.forEach(c => {
+    const target = find(c.customerId);
+    applyChanges(target, c);
+    if (Object.keys(c.custChanges).length) count.modified++;
+    count.modified += c.modifiedAddresses.length;
+    count.addedAddr += c.addedAddresses.length;
+    // 기존 이력은 고치지 않고 새 이력만 더합니다.
+    const logs = (c.addedLogs || []).map(l => ({ id: newId('log'), type: l.type, date: l.date, memo: l.memo, addressId: l.addressId }));
+    if (logs.length) target.logs = (target.logs || []).concat(logs);
+    count.addedLog += logs.length;
+  });
+
+  // 충돌 - 체크한 것만 지금 값을 무시하고 파일 내용으로 바꿉니다.
+  picked.conflicts.forEach(c => {
+    const target = c.type === 'customer_missing_in_live' ? null : find(c.customerId);
+    if (!target) { skipped.push(`'${c.customerName}' — 이미 다른 곳에서 삭제되어 덮어쓸 대상이 없음`); return; }
+    applyChanges(target, c);
+    count.modified++;
+  });
+
+  // 주소 삭제 - 체크한 것만 실행합니다. 휴지통이 없어 되돌릴 수 없습니다.
+  picked.addrDeleted.forEach(a => {
+    const target = find(a.customerId);
+    target.addresses = (target.addresses || []).filter(x => x.id !== a.addressId);
+    intent[a.addressId] = { del: true };
+    touch(target.id, true);
+    count.deletedAddr++;
+  });
+
+  affected.forEach((moved, id) => updateRepresentativePoint(find(id), moved));
+
+  picked.deleted.forEach(c => {
+    const target = find(c.customerId);
+    next.customers = next.customers.filter(x => x.id !== c.customerId);
+    next.trash.unshift({ ...target, deletedAt: new Date().toISOString() });
+    count.deletedCust++;
+  });
+
+  StorageRules.flatten(next); // 저장할 수 없는 자료이면 여기서 오류를 냅니다
+  return { next, intent, skipped, count };
 }
 
 async function applyReimportChanges() {
   const state = window._reimportState;
   if (!state) return;
+  if (isSaving) { showToast('저장 처리 중입니다. 잠시 기다려주세요'); return; }
 
   const checks = Array.from(document.querySelectorAll('.reimport-check'));
   const checkedKeys = { added: new Set(), changed: new Set(), deleted: new Set(), addrDeleted: new Set(), conflict: new Set() };
@@ -7339,216 +7971,58 @@ async function applyReimportChanges() {
   const totalChecked = checkedKeys.added.size + checkedKeys.changed.size + checkedKeys.deleted.size + checkedKeys.addrDeleted.size + checkedKeys.conflict.size + ncChoices.size;
   if (totalChecked === 0) { showToast('선택된 항목이 없습니다'); return; }
 
-  document.getElementById('reimport-body').innerHTML = '<div class="empty-state"><div>🔄</div>최신 데이터 재확인 중...</div>';
+  const body = document.getElementById('reimport-body');
+  body.innerHTML = '<div class="empty-state"><div>🔄</div>반영하는 중...</div>';
+  const pick = () => _pickReimportItems(computeReimportDiff(state.existingRows, state.metaRows, state.newRows, customers, categories), checkedKeys, ncChoices);
 
-  // 반영 직전 라이브 데이터를 다시 가져와 재검증 - 미리보기를 띄워둔 사이에 생긴 변경까지 감지
-  let freshCustomers = customers;
+  isSaving = true;
   try {
-    const remote = await fetchSheetDataRetry(2);
-    if (remote && remote.customers) freshCustomers = remote.customers;
+    // 기다려야 하는 좌표 변환을 모두 마친 뒤, 그 순간의 화면 자료로 다시 계산해 한 번에 반영합니다. 상대의 변경은 서버가
+    // 항목마다 대조합니다.
+    const points = await geocodeAll(_reimportAddressTexts(pick()));
+    const plan = _planReimport(pick(), points);
+    customers = plan.next.customers;
+    trash = plan.next.trash;
+    window._reimportState = null;
+    const saving = saveScreen(plan.intent, null, { quiet: true });
+    renderAllMarkers();
+    renderListBody();
+    const r = await saving;
+    body.innerHTML = _reimportSummary(r.result, plan);
+    if (!r.damaged) {
+      if (r.result === 'saved') showToast('가져오기 반영 완료');
+      else showLongToast(REIMPORT_RESULT[r.result].text);
+    }
   } catch (err) {
-    console.error('reimport re-check fetch error', err);
+    console.error('reimport apply error', err);
+    body.innerHTML = '<div class="empty-state"><div>⚠️</div>반영하지 못했습니다<br><small style="margin-top:6px;display:block;color:var(--text2);">화면을 새로 고친 뒤 다시 가져와주세요.</small></div>';
+    showLongToast('반영하지 못했습니다');
+  } finally {
+    isSaving = false;
   }
-  const freshDiff = computeReimportDiff(state.existingRows, state.metaRows, state.newRows, freshCustomers, categories);
+}
 
-  const skipped = [];
-  let addedCount = 0, addedAddrCount = 0, modifiedCount = 0, deletedAddrCount = 0, deletedCustCount = 0, addedLogCount = 0, mergedCount = 0;
-
-  // 고객사 최상위 lat/lng(대표 좌표)을 다시 잡아야 하는 고객사 id 모음(v5.56 삭제 → v5.57 확장).
-  // 주소가 삭제·수정·추가·병합 중 하나라도 되면 여기 담고, 모든 처리 루프가 끝난 뒤 아래에서
-  // 고객사당 딱 한 번 재계산한다. 각 지점에서 따로 재계산하지 않는 이유는, 한 고객사에
-  // 삭제+수정+추가가 동시에 걸릴 수 있어 중간 상태로 계산하면 틀리기 때문이다.
-  const coordAffectedCustIds = new Set();
-
-  // 신규 고객사 추가
-  for (const c of freshDiff.addedCustomers) {
-    const key = _reimportItemKey('added', c);
-    if (!checkedKeys.added.has(key)) continue;
-    const categoryId = _categoryIdByName(c.categoryName, categories);
-    const owner = (c.owner === '정열' || c.owner === '태일') ? c.owner : (currentUser || '태일');
-    const newAddresses = await _buildNewAddressesWithGeocode(c.addresses);
-    const newLogs = _buildLogsForNewAddresses(c.logs, newAddresses);
-    addedLogCount += newLogs.length;
-    const firstAddr = newAddresses.find(a => a.lat);
-    customers.push({
-      id: 'cst_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
-      name: c.name, category: categoryId, memo: c.memo, contacts: [], addresses: newAddresses,
-      lat: firstAddr ? firstAddr.lat : null, lng: firstAddr ? firstAddr.lng : null,
-      owner, logs: newLogs, createdAt: new Date().toISOString(),
-    });
-    addedCount++;
-  }
-
-  // 이름 중복 - 사용자가 선택한 방식대로("제외"는 ncChoices에 없으므로 자동으로 건너뜀)
-  for (const c of freshDiff.nameConflicts) {
-    const key = _reimportItemKey('nameConflict', c);
-    const choice = ncChoices.get(key);
-    if (!choice) continue;
-    if (choice === 'new') {
-      const categoryId = _categoryIdByName(c.categoryName, categories);
-      const owner = (c.owner === '정열' || c.owner === '태일') ? c.owner : (currentUser || '태일');
-      const newAddresses = await _buildNewAddressesWithGeocode(c.addresses);
-      const newLogs = _buildLogsForNewAddresses(c.logs, newAddresses);
-      addedLogCount += newLogs.length;
-      const firstAddr = newAddresses.find(a => a.lat);
-      customers.push({
-        id: 'cst_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
-        name: c.name, category: categoryId, memo: c.memo, contacts: [], addresses: newAddresses,
-        lat: firstAddr ? firstAddr.lat : null, lng: firstAddr ? firstAddr.lng : null,
-        owner, logs: newLogs, createdAt: new Date().toISOString(),
-      });
-      addedCount++;
-    } else if (choice === 'merge') {
-      const target = customers.find(x => x.id === c.matchedCustomerId);
-      if (!target) { skipped.push(`'${c.name}' — 병합 대상 '${c.matchedCustomerName}'을 반영 직전 다시 확인한 결과 찾을 수 없어 건너뜀`); continue; }
-      const newAddresses = await _buildNewAddressesWithGeocode(c.addresses);
-      const newLogs = _buildLogsForNewAddresses(c.logs, newAddresses);
-      target.addresses = (target.addresses || []).concat(newAddresses);
-      target.logs = (target.logs || []).concat(newLogs);
-      coordAffectedCustIds.add(target.id);
-      addedAddrCount += newAddresses.length;
-      addedLogCount += newLogs.length;
-      mergedCount++;
-    }
-  }
-
-  // 기존 고객사 수정(고객사 필드 + 주소 추가/수정/삭제)
-  for (const c of freshDiff.customerChanges) {
-    const key = _reimportItemKey('changed', c);
-    if (!checkedKeys.changed.has(key)) continue;
-    const target = customers.find(x => x.id === c.customerId);
-    if (!target) { skipped.push(`'${c.customerName}' — 반영 직전 다시 확인한 결과 이미 없어져 건너뜀`); continue; }
-
-    if (c.custChanges.name) target.name = c.custChanges.name.new;
-    if (c.custChanges.owner) target.owner = c.custChanges.owner.new;
-    if (c.custChanges.category) target.category = _categoryIdByName(c.custChanges.category.new, categories);
-    if (c.custChanges.memo) target.memo = c.custChanges.memo.new;
-    if (Object.keys(c.custChanges).length) modifiedCount++;
-
-    for (const a of c.modifiedAddresses) {
-      const addr = (target.addresses || []).find(x => x.id === a.addressId);
-      if (!addr) continue;
-      const addressTextChanged = 'address' in a.changes;
-      Object.keys(a.changes).forEach(f => { addr[f] = a.changes[f].new; });
-      if (addressTextChanged && addr.address) {
-        try { const geo = await geocodeAddress(addr.address); if (geo) { addr.lat = geo.lat; addr.lng = geo.lng; } } catch (e) { /* 실패해도 텍스트는 반영 */ }
-      }
-      modifiedCount++;
-    }
-
-    for (const a of c.addedAddresses) {
-      let lat = null, lng = null;
-      if (a.address) {
-        try { const geo = await geocodeAddress(a.address); if (geo) { lat = geo.lat; lng = geo.lng; } } catch (e) {}
-      }
-      target.addresses.push({ id: 'addr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), label: a.label, address: a.address, detail: a.detail, contactName: a.contactName, contactPhone: a.contactPhone, lat, lng });
-      addedAddrCount++;
-    }
-
-    if (c.modifiedAddresses.length > 0 || c.addedAddresses.length > 0) coordAffectedCustIds.add(target.id);
-
-    // 컨택이력 추가 - 기존 이력은 절대 건드리지 않고 새 이력만 누적(logs[]에 push)
-    for (const l of (c.addedLogs || [])) {
-      target.logs = target.logs || [];
-      target.logs.push({ type: l.type, date: l.date, memo: l.memo, addressId: l.addressId });
-      addedLogCount++;
-    }
-  }
-
-  // 충돌 - 체크된 것만 "지금 값을 무시하고 덮어쓰기"로 처리(체크 안 하면 그대로 둠)
-  for (const c of freshDiff.conflicts) {
-    const key = _reimportItemKey('conflict', c);
-    if (!checkedKeys.conflict.has(key)) continue;
-    if (c.type === 'customer_missing_in_live') {
-      skipped.push(`'${c.customerName}' — 이미 다른 곳에서 삭제되어 덮어쓸 대상이 없음`);
-      continue;
-    }
-    const target = customers.find(x => x.id === c.customerId);
-    if (!target) { skipped.push(`'${c.customerName}' — 반영 직전 다시 확인한 결과 이미 없어져 건너뜀`); continue; }
-    if (c.custChanges.name) target.name = c.custChanges.name.new;
-    if (c.custChanges.owner) target.owner = c.custChanges.owner.new;
-    if (c.custChanges.category) target.category = _categoryIdByName(c.custChanges.category.new, categories);
-    if (c.custChanges.memo) target.memo = c.custChanges.memo.new;
-    for (const a of c.modifiedAddresses) {
-      const addr = (target.addresses || []).find(x => x.id === a.addressId);
-      if (!addr) continue;
-      const addressTextChanged = 'address' in a.changes;
-      Object.keys(a.changes).forEach(f => { addr[f] = a.changes[f].new; });
-      if (addressTextChanged && addr.address) {
-        try { const geo = await geocodeAddress(addr.address); if (geo) { addr.lat = geo.lat; addr.lng = geo.lng; } } catch (e) {}
-      }
-    }
-    for (const a of c.addedAddresses) {
-      let lat = null, lng = null;
-      if (a.address) { try { const geo = await geocodeAddress(a.address); if (geo) { lat = geo.lat; lng = geo.lng; } } catch (e) {} }
-      target.addresses.push({ id: 'addr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), label: a.label, address: a.address, detail: a.detail, contactName: a.contactName, contactPhone: a.contactPhone, lat, lng });
-    }
-    if (c.modifiedAddresses.length > 0 || c.addedAddresses.length > 0) coordAffectedCustIds.add(target.id);
-    modifiedCount++;
-  }
-
-  // 주소 삭제 - 독립 항목이므로 체크된 것만 실행한다(v5.55). 휴지통 경로가 없어 되돌릴 수 없다.
-  // customerChanges/conflicts 어느 쪽에서 온 삭제든 전부 이 한 지점을 거친다.
-  for (const a of freshDiff.addressDeletions) {
-    const key = _reimportItemKey('addrDeleted', a);
-    if (!checkedKeys.addrDeleted.has(key)) continue;
-    const target = customers.find(x => x.id === a.customerId);
-    if (!target) { skipped.push(`'${a.customerName}'의 주소 '${a.label}' — 반영 직전 다시 확인한 결과 고객사가 이미 없어져 건너뜀`); continue; }
-    const before = (target.addresses || []).length;
-    target.addresses = (target.addresses || []).filter(x => x.id !== a.addressId);
-    if (target.addresses.length < before) { deletedAddrCount++; coordAffectedCustIds.add(a.customerId); }
-  }
-
-  // 주소가 바뀐 고객사의 대표 좌표(lat/lng)를 남은 주소 기준으로 다시 잡는다(v5.56 삭제 → v5.57 확장:
-  // 삭제·수정·추가·병합 전부). splitAddress()와 동일한 패턴. 이 필드는 addresses[]와 별개로 남아 있는
-  // 옛 구조라, 그대로 두면 옛 좌표가 남아 "지도에서 보기"(moveToMarker)·검색 결과 이동
-  // (selectSearchResultAddr)·로드뷰(openRoadview)가 엉뚱한 위치를 가리키고, 주소가 전부 없어진
-  // 경우엔 renderAllMarkers의 구버전 호환 경로가 그 좌표로 유령 핀을 그린다. null로 만들어두면
-  // 그쪽 조건이 알아서 걸러낸다. 모든 처리 루프가 끝난 뒤 고객사당 딱 한 번만 계산한다 - 한 고객사에
-  // 삭제+수정+추가가 겹쳐도 최종 addresses[] 기준으로 한 번에 정확히 잡힌다.
-  coordAffectedCustIds.forEach(custId => {
-    const target = customers.find(x => x.id === custId);
-    if (!target) return;
-    const firstAddr = (target.addresses || []).find(a => a.lat);
-    target.lat = firstAddr ? firstAddr.lat : null;
-    target.lng = firstAddr ? firstAddr.lng : null;
-  });
-
-  // 고객사 전체 삭제 - 기존 deleteCustomer()와 동일한 소프트 삭제(tombstone + 휴지통), 확인창은 이미 미리보기가 대신함
-  for (const c of freshDiff.deletedCustomers) {
-    const key = _reimportItemKey('deleted', c);
-    if (!checkedKeys.deleted.has(key)) continue;
-    const target = customers.find(x => x.id === c.customerId);
-    if (!target) continue;
-    markDeleted(c.customerId);
-    customers = customers.filter(x => x.id !== c.customerId);
-    trash.unshift({ ...target, deletedAt: new Date().toISOString() });
-    if (trash.length > 200) trash = trash.slice(0, 200);
-    deletedCustCount++;
-  }
-
-  renderAllMarkers();
-  renderListBody();
-  // 저장 결과를 반드시 확인한다(v6.03). 종전에는 결과를 버리고 무조건 「반영 완료」를 띄워,
-  // 서버 저장이 실패해도(예: 시트 한 칸 5만 자 초과) 성공처럼 보였다 - 2026-10-05 가져오기 142줄
-  // 유실 사고. 실패하면 이 기기에만 남고 다음에 열 때 시트 내용으로 덮여 사라지므로 분명히 알린다.
-  const saveResult = await saveData();
-  const savedToServer = saveResult === 'confirmed';
-
-  let summary = (savedToServer
-    ? `<div class="empty-state"><div>✅</div>반영 완료<br><small style="margin-top:6px;display:block;color:var(--text2);">`
-    : `<div class="empty-state"><div>⚠️</div><b style="color:var(--danger);">서버 저장 실패</b><br>`
-      + `<small style="margin-top:6px;display:block;color:var(--danger);">이 기기 화면에만 반영되었습니다. 새로고침하거나 다른 기기에서 열면 사라집니다.<br>가져오기 파일은 그대로 두고, 원인을 확인한 뒤 다시 가져오세요.</small>`
-      + `<small style="margin-top:6px;display:block;color:var(--text2);">(화면에만 반영된 내용) `)
-    + `추가 ${addedCount}건 · 컨택이력 ${addedLogCount}건 · 이름중복 병합 ${mergedCount}건 · 주소추가 ${addedAddrCount}건 · 수정 ${modifiedCount}건 · 주소삭제 ${deletedAddrCount}건 · 고객사삭제 ${deletedCustCount}건`
+// 저장 결과별 안내. 일부만 저장되지 않았을 수 있으므로 전체가 실패한 것으로 안내하지 않습니다.
+const REIMPORT_RESULT = {
+  saved: { icon: '✅', text: '반영 완료', more: '' },
+  waiting: { icon: '⏳', text: '저장 대기 중입니다', more: '연결되면 자동으로 저장됩니다. 파일을 다시 가져오지 않아도 됩니다.' },
+  asking: { icon: '⚠️', text: '확인이 필요한 고객사가 있습니다', more: '상대가 먼저 고친 고객사만 확인이 필요하고, 나머지는 저장됩니다. 파일을 다시 가져오지 않아도 됩니다.' },
+  failed: { icon: '⚠️', text: '일부를 저장하지 못했습니다', more: '저장하지 못한 내용은 이 기기에 따로 보관했습니다.' },
+  unrecorded: { icon: '⚠️', text: '기기에 기록하지 못했습니다', more: '저장이 끝날 때까지 앱을 닫지 마세요.' },
+  unchanged: { icon: '✅', text: '변경된 내용이 없습니다', more: '' },
+  error: { icon: '⚠️', text: '저장하지 못했습니다', more: '화면을 새로 고친 뒤 다시 가져와주세요.' },
+};
+function _reimportSummary(result, plan) {
+  const r = REIMPORT_RESULT[result], n = plan.count;
+  let html = `<div class="empty-state"><div>${r.icon}</div>${r.text}<br><small style="margin-top:6px;display:block;color:var(--text2);">`
+    + (r.more ? r.more + '<br>' : '')
+    + `추가 ${n.added}건 · 컨택이력 ${n.addedLog}건 · 이름중복 병합 ${n.merged}건 · 주소추가 ${n.addedAddr}건 · 수정 ${n.modified}건 · 주소삭제 ${n.deletedAddr}건 · 고객사삭제 ${n.deletedCust}건`
     + `</small></div>`;
-  if (skipped.length > 0) {
-    summary += `<div class="section-divider">⚠️ 반영에서 제외됨</div>`;
-    skipped.forEach(s => { summary += `<div style="font-size:12px;color:var(--text2);padding:4px 0;">${s}</div>`; });
+  if (plan.skipped.length > 0) {
+    html += `<div class="section-divider">⚠️ 반영에서 제외됨</div>`;
+    plan.skipped.forEach(s => { html += `<div style="font-size:12px;color:var(--text2);padding:4px 0;">${escapeHtml(s)}</div>`; });
   }
-  summary += `<button class="submit-btn" onclick="closeAllSheets()" style="margin-top:16px;">확인</button>`;
-  document.getElementById('reimport-body').innerHTML = summary;
-  showToast(savedToServer ? '가져오기 반영 완료' : '⚠️ 서버 저장 실패 - 이 기기에만 반영됨');
+  return html + `<button class="submit-btn" onclick="closeAllSheets()" style="margin-top:16px;">확인</button>`;
 }
 
 // ==================== DRAG SCROLL (마우스로 가로 스크롤) ====================
@@ -7582,11 +8056,39 @@ function enableDragScroll(el) {
 }
 
 // ==================== TOAST ====================
-function showToast(msg) {
+let toastTimer = null;
+let noticeWaiting = [];      // 차례를 기다리는 알림
+let noticeShowing = null;    // 지금 표시 중인 알림
+function putToast(msg, ms, long) {
   const t = document.getElementById('toast');
+  // 다른 안내에 밀려난 알림은 뒤에 다시 표시합니다.
+  if (noticeShowing) { noticeWaiting.unshift(noticeShowing); noticeShowing = null; }
+  // 긴 문구는 화면 밖으로 넘치지 않게 줄을 바꿉니다.
+  t.style.whiteSpace = long ? 'normal' : '';
+  t.style.width = long ? 'max-content' : '';
+  t.style.maxWidth = long ? 'calc(100vw - 32px)' : '';
   t.textContent = msg;
   t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 2000);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    t.classList.remove('show');
+    toastTimer = null;
+    noticeShowing = null;
+    showNextNotice();
+  }, ms);
+}
+function showToast(msg) { putToast(msg, 2000, false); }
+function showLongToast(msg) { putToast(msg, 3500, true); }
+// 저장 대기 기능의 알림은 앞의 안내가 끝난 뒤에 하나씩 표시합니다.
+function showNotice(msg) {
+  if (noticeWaiting.indexOf(msg) === -1 && noticeShowing !== msg) noticeWaiting.push(msg);
+  if (!toastTimer) showNextNotice();
+}
+function showNextNotice() {
+  if (!noticeWaiting.length) return;
+  const msg = noticeWaiting.shift();
+  putToast(msg, 4000, true);
+  noticeShowing = msg;
 }
 
 // ==================== DAILY SEARCH ====================
@@ -7823,7 +8325,7 @@ function checkOverdue(c, days) {
   if (!days || days <= 0) return false;
   const logs = c.logs || [];
   if (logs.length === 0) return false; // 한 번도 컨택 없으면 알림 제외
-  const lastLog = logs.sort((a,b) => b.date.localeCompare(a.date))[0];
+  const lastLog = [...logs].sort((a,b) => b.date.localeCompare(a.date))[0];
   const lastDate = new Date(lastLog.date);
   const today = new Date();
   const diff = Math.floor((today - lastDate) / (1000*60*60*24));
@@ -7904,7 +8406,7 @@ function renderRemindList() {
   }
   list.innerHTML = `<div style="font-size:12px;color:var(--text2);margin-bottom:8px;">${days}일 이상 미컨택 고객사 ${overdue.length}개</div>` +
     overdue.map(c => {
-      const logs = (c.logs||[]).sort((a,b)=>b.date.localeCompare(a.date));
+      const logs = [...(c.logs||[])].sort((a,b)=>b.date.localeCompare(a.date));
       const last = logs[0];
       const diff = Math.floor((new Date() - new Date(last.date)) / (1000*60*60*24));
       return `<div class="contact-row" style="cursor:pointer;" onclick="openDetail('${c.id}'); closeSheet('remind-sheet')">
@@ -8078,6 +8580,7 @@ async function addRouteStopFromAddress() {
 }
 
 function closeRoutePicker() {
+  layerChanged();
   document.getElementById('route-picker').classList.remove('open');
 }
 
@@ -8259,7 +8762,7 @@ function saveCurrentRouteToHistory() {
   const originLabel = customOrigin ? (customOrigin.label || '출발지') : '현위치';
   const stopsLabel = routeStops.map(s => s.name).join(' → ');
   const entry = {
-    id: 'rh_' + Date.now(),
+    id: newId('rh'),
     stops: JSON.parse(JSON.stringify(routeStops)),
     origin: customOrigin ? JSON.parse(JSON.stringify(customOrigin)) : null,
     label: originLabel + ' → ' + stopsLabel,
@@ -8268,7 +8771,8 @@ function saveCurrentRouteToHistory() {
   routeHistory = routeHistory.filter(h => h.label !== entry.label);
   routeHistory.unshift(entry);
   if (routeHistory.length > 10) routeHistory = routeHistory.slice(0, 10);
-  saveRouteHistory();
+  // 같은 이름과 10건 초과분은 서버도 같은 기준으로 정리하므로 삭제로 알리지 않습니다.
+  saveScreen({});
   renderRouteHistory();
 }
 
@@ -8291,10 +8795,10 @@ function renderRouteHistory() {
 }
 
 function removeRouteHistory(id) {
-  markRouteHistDeleted(id);
+  if (!routeHistory.some(h => h.id === id)) return;
   routeHistory = routeHistory.filter(h => h.id !== id);
+  saveScreen({ [id]: { del: true } }); // 결과를 기다리지 않습니다 - 삭제가 바로 표시되도록
   renderRouteHistory();
-  saveRouteHistory(); // 백그라운드에서 저장 (기다리지 않음 - 삭제 기록이 즉시 표시되도록)
 }
 
 async function loadRouteFromHistory(id) {
@@ -8447,7 +8951,7 @@ window.addEventListener("load", async () => {
   await ensureSignedIn();
 
   showToast('데이터 불러오는 중...');
-  await loadData();
+  await startStorage();
 
   try {
     if (typeof kakao === 'undefined' || !kakao.maps) {
@@ -8512,6 +9016,7 @@ function ensureMapRendering(retry) {
 
 // 백그라운드에서 돌아올 때(bfcache 포함) 지도 재조정
 window.addEventListener('pageshow', (event) => {
+  if (event.persisted) saveQueue.appReturned();
   if (map) {
     [50, 200, 500, 1000].forEach(delay => {
       setTimeout(() => {
@@ -8531,8 +9036,12 @@ window.addEventListener('resize', () => {
   }
 });
 
-// 백그라운드에서 돌아올 때 지도 재조정
+window.addEventListener('online', () => saveQueue.connection(true));
+window.addEventListener('offline', () => saveQueue.connection(false));
+
+// 백그라운드에서 돌아올 때 저장 대기를 다시 전송하고 지도 재조정
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') saveQueue.appReturned();
   if (document.visibilityState === 'visible' && map) {
     setTimeout(() => {
       kakao.maps.event.trigger(map, 'resize');

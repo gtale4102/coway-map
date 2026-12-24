@@ -1,11 +1,11 @@
 /**
- * 저장 규칙 반영 - 원본 `저장규칙.js` 를 서버 코드의 표시 구간에 넣습니다.
+ * 저장 규칙 반영 - 원본 `저장규칙.js` 를 서버 코드와 화면 코드의 표시 구간에 넣습니다.
  *
  *   node "도구/저장규칙 반영.js"        원본을 대상 파일에 넣습니다.
  *   node "도구/저장규칙 반영.js" 확인   파일을 고치지 않고 원본과 구간이 같은지만 판정합니다(다르면 종료 코드 1).
  *
  * 규칙 버전은 원본 내용의 해시로 만듭니다. 줄 끝(CRLF · LF)이 달라도 같은 버전이 나오도록 CR 을 빼고 계산합니다.
- * 화면(index.html)을 더할 때는 TARGETS 에 한 줄을 더하고, 그 파일에 같은 표시 두 줄을 넣습니다.
+ * 대상은 서버(apps-script\Code.js)와 화면(index.html)입니다. 더할 때는 TARGETS 에 한 줄을 더하고, 그 파일에 같은 표시 두 줄을 넣습니다.
  */
 'use strict';
 const fs = require('fs');
@@ -15,7 +15,8 @@ const crypto = require('crypto');
 const ROOT = path.join(__dirname, '..');
 const SOURCE = '저장규칙.js';
 const TARGETS = [
-  { file: 'apps-script/Code.js', name: '서버' }
+  { file: 'apps-script/Code.js', name: '서버' },
+  { file: 'index.html', name: '화면' }
 ];
 const BEGIN = '// ==== 저장 규칙 시작 - `도구\\저장규칙 반영.js` 가 넣는 구간입니다. 고칠 때는 저장규칙.js 를 고친 뒤 다시 반영합니다 ====';
 const END = '// ==== 저장 규칙 끝 ====';

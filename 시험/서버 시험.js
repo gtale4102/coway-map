@@ -431,21 +431,27 @@ TESTS[19] = ['변경 기록 보관 기간', () => {
   const r2 = send(s, [], { requestId: 'full' }); same('빈 행이 없고 모두 지난 줄이어도 저장', [r2.ok, logRows(s).map(x => x['요청 번호'])], [true, ['full']]);
 }];
 TESTS[20] = ['조회 도중의 저장', () => {
-  const run = times => {
-    const [s, A] = two(); let n = 0, reads = 0;
-    // 주소 탭을 읽고 난 뒤에 상대가 고객사와 주소를 함께 저장하는 상황입니다.
-    s.hooks.sheetRead = title => {
-      if (title === '컨택 이력') { reads++; if (n < times) { n++; const h = s.hooks; s.hooks = {}; const r = new Device(s).save((d, i, c) => { c('c1').memo = '도중' + n; c('c1').addresses[0].detail = '도중' + n; }); s.hooks = h; if (!r.ok) throw new Error(js(r)); } }
+  // 구글 시트 API 로 읽는 경로와, 그 API 를 쓸 수 없어 SpreadsheetApp 으로 읽는 경로에서 같은 것을 확인합니다.
+  for (const [tag, viaApi] of [['API · ', true], ['SpreadsheetApp · ', false]]) {
+    const block = s => { if (!viaApi) s.hooks.apiRead = () => { throw apiError(503, 'The service is currently unavailable.'); }; };
+    const run = times => {
+      const [s, A] = two(); let n = 0, reads = 0;
+      // 주소 탭을 읽고 난 뒤에 상대가 고객사와 주소를 함께 저장하는 상황입니다.
+      const middle = () => { reads++; if (n < times) { n++; const h = s.hooks; s.hooks = {}; const r = new Device(s).save((d, i, c) => { c('c1').memo = '도중' + n; c('c1').addresses[0].detail = '도중' + n; }); s.hooks = h; if (!r.ok) throw new Error(js(r)); } };
+      if (viaApi) s.hooks.apiDone = (_, ranges) => { if (ranges.some(x => x.includes('컨택 이력'))) middle(); };
+      else s.hooks.sheetRead = title => { if (title === '컨택 이력') middle(); };
+      block(s);
+      const r = s.post({ action: 'load' }); return [r, reads];
     };
-    const r = s.post({ action: 'load' }); return [r, reads];
-  };
-  let [r, reads] = run(1), c = r.ok && find(r.data, 'c1');
-  same('1회 바뀌면 다시 읽어 맞는 자료', [r.ok, c && c.memo, c && c.addresses[0].detail, reads], [true, '도중1', '도중1', 2]);
-  [r, reads] = run(3); same('3회 연속 바뀌면 corrupt-data', [r, reads], [{ ok: false, error: 'corrupt-data' }, 3]);
-  const [s] = two(); s.hooks.sheetRead = t => { if (t === '주소') throw new Error('일시 오류'); };
-  same('읽기 오류가 계속되면 corrupt-data', s.post({ action: 'load' }), { ok: false, error: 'corrupt-data' });
-  s.hooks = {}; const api = s.count.get; s.post({ action: 'load' }); same('조회는 구글 시트 API 를 쓰지 않음', s.count.get, api);
-  s.hooks.apiRead = () => { throw new Error('x'); }; same('구글 시트 API 가 막혀도 조회는 정상', s.post({ action: 'load' }).ok, true);
+    let [r, reads] = run(1), c = r.ok && find(r.data, 'c1');
+    same(tag + '1회 바뀌면 다시 읽어 맞는 자료', [r.ok, c && c.memo, c && c.addresses[0].detail, reads], [true, '도중1', '도중1', 2]);
+    [r, reads] = run(3); same(tag + '3회 연속 바뀌면 corrupt-data', [r, reads], [{ ok: false, error: 'corrupt-data' }, 3]);
+    const [s] = two(); s.hooks.sheetRead = t => { if (t === '주소') throw new Error('일시 오류'); };
+    if (viaApi) s.hooks.apiRead = (_, ranges) => { if (ranges && ranges.some(x => x.includes('주소'))) throw new Error('일시 오류'); };
+    block(s);
+    same(tag + '읽기 오류가 계속되면 corrupt-data', s.post({ action: 'load' }), { ok: false, error: 'corrupt-data' });
+  }
+  const [s] = two(); s.hooks.apiRead = () => { throw new Error('x'); }; same('구글 시트 API 가 막혀도 조회는 정상', s.post({ action: 'load' }).ok, true);
 }];
 TESTS[21] = ['값이 그대로 보관됨', () => {
   const data = sample();
@@ -547,9 +553,10 @@ const picked = process.argv.slice(2).map(Number), list = Object.keys(TESTS).map(
 let errors = 0;
 for (const n of list) {
   const [title, run] = TESTS[n]; current = n; const from = results.length;
-  try { run(); } catch (e) { errors++; console.log('[오류] ' + n + '. ' + title + ' — ' + (e && e.stack || e)); }
+  let stopped = false;
+  try { run(); } catch (e) { errors++; stopped = true; console.log('[오류] ' + n + '. ' + title + ' — ' + (e && e.stack || e)); }
   const mine = results.slice(from), bad = mine.filter(r => !r.ok);
-  console.log((bad.length ? '[실패] ' : '[통과] ') + n + '. ' + title + ' — 확인 ' + mine.length + (bad.length ? ' · 실패 ' + bad.length : ''));
+  console.log((stopped ? '[오류] ' : bad.length ? '[실패] ' : '[통과] ') + n + '. ' + title + ' — 확인 ' + mine.length + (bad.length ? ' · 실패 ' + bad.length : ''));
   bad.forEach(r => console.log('    ✗ ' + r.name + ' — ' + String(r.got).slice(0, 600)));
 }
 const failed = results.filter(r => !r.ok).length;

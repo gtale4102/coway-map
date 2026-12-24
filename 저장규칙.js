@@ -115,6 +115,34 @@ var StorageRules = (function () {
     return (h2 >>> 0).toString(16) + '-' + (h1 >>> 0).toString(16);
   }
 
+  // 번호 없는 이력의 번호를 내용과 「같은 내용 안에서의 순번」으로 계산합니다. 같은 자료를 다시 계산하면 같은 번호가
+  // 나오므로 두 번 옮기거나 가져와도 중복되지 않고, 같은 날 같은 내용으로 두 번 남긴 이력은 서로 다른 번호가 됩니다.
+  //   list 번호 없는 이력 [{ cid, addressId, type, date, memo }]
+  //   used 이미 번호가 있는 이력 { 번호: 이력 }. 같은 내용이 그 번호를 쓰고 있으면 다음 순번을 씁니다. 파일 가져오기처럼
+  //        이미 있는 이력과 같은 번호가 나와야 할 때는 넘기지 않습니다.
+  // 서로 다른 내용이 같은 번호가 되면 한쪽이 사라질 수 있으므로 중단합니다.
+  function logIds(list, used) {
+    var count = {}, holder = {};
+    function content(l) {
+      return JSON.stringify([l.cid, l.addressId, l.type, l.date, l.memo].map(function (v) { return isEmpty(v) ? '' : typeof v === 'object' ? stable(v) : String(v); }));
+    }
+    Object.keys(used || {}).forEach(function (id) { holder['#' + id] = content(used[id]); });
+    var taken = Object.keys(holder).length ? clone(holder) : {};
+    return list.map(function (l) {
+      var text = content(l), key = '#' + text, id;
+      for (;;) {
+        var n = own(count, key) || 0;
+        count[key] = n + 1;
+        id = 'log_' + shortHash(text + '#' + n);
+        var held = own(holder, '#' + id);
+        if (held !== undefined && held !== text) throw new Error('storage-rules-log-id');
+        if (own(taken, '#' + id) === undefined) break;
+      }
+      holder['#' + id] = text;
+      return id;
+    });
+  }
+
   // ── 자료 모양 변환 ─────────────────────────────────────────────────────────
   // 지금의 중첩 모양 → 표. 옮길 수 없는 값이 있으면 issues 에 담고, issues 를 넘기지 않았으면 중단합니다.
   function flatten(data, issues) {
@@ -759,7 +787,7 @@ var StorageRules = (function () {
     LIVE: LIVE, TRASH: TRASH, MERGED: MERGED, PURGED: PURGED, DELETED: DELETED,
     UNCATEGORIZED_ID: UNCATEGORIZED_ID, CELL_LIMIT: CELL_LIMIT, ROUTE_LIMIT: ROUTE_LIMIT,
     TABLES: TABLES, TABS: TABS,
-    emptyTables: emptyTables, clone: clone, eq: eq, isEmpty: isEmpty,
+    emptyTables: emptyTables, clone: clone, eq: eq, isEmpty: isEmpty, validId: validId, shortHash: shortHash, logIds: logIds,
     flatten: flatten, assemble: assemble, representativePoint: representativePoint,
     toCells: toCells, fromCells: fromCells,
     diff: diff, buildGroups: buildGroups, applyGroup: applyGroup, applyRequest: applyRequest,

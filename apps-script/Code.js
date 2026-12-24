@@ -364,7 +364,7 @@ function parseInfo_(values) {
   return { mode: mode, version: Number(version), header: h };
 }
 
-// 저장 형식을 읽습니다. 알 수 없으면 mode 가 null 입니다. 조회에도 쓰므로 구글 시트 API 를 쓰지 않습니다.
+// 저장 형식을 읽습니다. 알 수 없으면 mode 가 null 입니다. 구글 시트 API 를 쓸 수 없을 때의 조회에도 쓰므로 그 API 를 쓰지 않습니다.
 function readStorageInfo_(ss) {
   var titles = newTabTitles_(), info = null, any = false;
   ss.getSheets().forEach(function (s) {
@@ -399,11 +399,42 @@ function parseTable_(t, values) {
 }
 
 // ── 조회 ─────────────────────────────────────────────────────────────────────
+// 새 방식의 자료는 구글 시트 API 로 여섯 탭을 한 번에 읽습니다. 탭마다 따로 읽으면 부르는 횟수만큼 느려지기 때문입니다.
+// 그 API 를 쓸 수 없거나 오류가 나면 SpreadsheetApp 으로 읽어 같은 자료를 돌려줍니다. 문자발송도 이 조회를 쓰므로,
+// 저장을 위해 켠 기능의 문제로 조회까지 막히지 않게 하기 위함입니다.
 function handleLoad_() {
-  var ss = openSpreadsheet_(), info = readStorageInfo_(ss);
+  var ss = openSpreadsheet_(), reader = apiReader_(ss.getId()), info;
+  try {
+    info = reader.info();
+  } catch (err) {
+    // 새 탭을 만들기 전에도 이 경로로 들어옵니다(「저장 정보」 탭이 없으므로 이전 방식으로 판정됩니다).
+    reader = sheetReader_(ss);
+    info = reader.info();
+  }
   if (info.mode === MODE_OLD_) return loadOld_(getSheet_());
-  if (info.mode === MODE_NEW_) return loadNew_(ss, info);
+  if (info.mode === MODE_NEW_) return loadNew_(ss, info, reader);
   return { ok: false, error: 'corrupt-data' };
+}
+function apiReader_(id) {
+  return {
+    api: true,
+    info: function () { return parseInfo_(readRanges_(id, ["'" + INFO_TAB_ + "'"])[0]); },
+    tables: function () { return readTablesByApi_(id); },
+    refresh: function () {}
+  };
+}
+function sheetReader_(ss) {
+  return {
+    api: false,
+    info: function () { return readStorageInfo_(ss); },
+    tables: function () { return readTablesBySheet_(ss); },
+    refresh: function () { SpreadsheetApp.flush(); } // 같은 실행에서 이미 읽은 칸은 flush 를 해야 새 값이 나옵니다.
+  };
+}
+function readTablesByApi_(id) {
+  var tables = {}, got = readRanges_(id, dataTabTitles_().map(function (title) { return "'" + title + "'"; }));
+  StorageRules.TABLES.forEach(function (t, i) { tables[t] = parseTable_(t, got[i]).rows; });
+  return tables;
 }
 
 function readTablesBySheet_(ss) {
@@ -417,19 +448,19 @@ function readTablesBySheet_(ss) {
 }
 
 // 잠금 없이 읽으므로, 읽기 전후의 전체 버전을 비교해 도중에 저장이 끼어들었으면 다시 읽습니다. 3회 모두 다르면
-// 문자발송이 이미 알고 있는 corrupt-data 로 답합니다. 같은 실행에서 이미 읽은 칸은 flush 를 해야 새 값이 나옵니다.
-function loadNew_(ss, before) {
+// 문자발송이 이미 알고 있는 corrupt-data 로 답합니다. 버전 · 여섯 탭 · 버전의 순서로 따로 읽어야 비교에 뜻이 있습니다.
+function loadNew_(ss, before, reader) {
   for (var attempt = 0; attempt < 3; attempt++) {
     try {
       if (attempt > 0) {
         Utilities.sleep(300);
-        SpreadsheetApp.flush();
-        before = readStorageInfo_(ss);
+        reader.refresh();
+        before = reader.info();
       }
       if (before.mode !== MODE_NEW_) continue;
-      var tables = readTablesBySheet_(ss);
-      SpreadsheetApp.flush();
-      var after = readStorageInfo_(ss);
+      var tables = reader.tables();
+      reader.refresh();
+      var after = reader.info();
       if (after.mode !== before.mode || after.version !== before.version) continue;
       return {
         ok: true, data: StorageRules.assemble(tables),
@@ -437,6 +468,12 @@ function loadNew_(ss, before) {
       };
     } catch (err) {
       logError_('load', err);
+      // API 로 읽다가 난 오류는 다시 읽는 횟수로 세지 않고, 처음부터 SpreadsheetApp 으로 읽습니다.
+      if (reader.api) {
+        reader = sheetReader_(ss);
+        try { before = reader.info(); } catch (err2) { logError_('load', err2); before = { mode: null, version: 0 }; }
+        attempt = -1;
+      }
     }
   }
   return { ok: false, error: 'corrupt-data' };
@@ -938,52 +975,83 @@ function handleFullSave_(params) {
   }, function () { return { ok: false, error: 'lock-timeout' }; });
 }
 
-// ── 전환 도구가 부르는 함수 ──────────────────────────────────────────────────
+// ── 전환 도구(Migration.js)가 부르는 함수 ─────────────────────────────────────
 // 웹 요청으로는 부를 수 없습니다(doPost 의 액션에 없고, 이름 끝의 밑줄 때문에 밖에서 실행할 수 없습니다).
 
 // 빈 탭 8개를 제목 행과 「경고만 하는 보호」까지 한 번에 만듭니다. 저장 형식은 「이전 방식」으로 시작하므로 만든 뒤에도
 // 동작은 그대로입니다. 하나라도 이미 있으면 만들지 않습니다.
 function createStorageTabs_() {
-  return withStorageLock_(function () {
-    var ss = openSpreadsheet_(), titles = newTabTitles_(), used = {};
-    ss.getSheets().forEach(function (s) {
-      used[s.getSheetId()] = true;
-      if (titles.indexOf(s.getName()) !== -1) throw structureError_(s.getName() + ' 탭이 이미 있음');
-    });
-    var requests = [], store = { tabs: {} }, cells = [], sheetId = 70261224;
-    titles.forEach(function (title) {
-      while (used[sheetId]) sheetId++;
-      used[sheetId] = true;
-      var table = StorageRules.TABLES.filter(function (t) { return StorageRules.TABS[t].title === title; })[0];
-      var head = table ? tableTitles_(table) : title === LOG_TAB_ ? LOG_TITLES_ : INFO_TITLES_;
-      store.tabs[title] = { sheetId: sheetId };
-      requests.push({ addSheet: { properties: { sheetId: sheetId, title: title, gridProperties: { rowCount: title === INFO_TAB_ ? 2 : 1000, columnCount: head.length, frozenRowCount: 1 } } } });
-      requests.push({ addProtectedRange: { protectedRange: { range: { sheetId: sheetId }, warningOnly: true, description: '앱이 저장하는 탭입니다. 수정은 앱에서 하십시오.' } } });
-      head.forEach(function (text, i) { cells.push({ tab: title, row: 0, col: i, value: text }); });
-    });
-    cells.push({ tab: INFO_TAB_, row: 1, col: 0, value: MODE_OLD_ }, { tab: INFO_TAB_, row: 1, col: 1, value: '1' });
-    Sheets.Spreadsheets.batchUpdate({ requests: requests.concat(cellRequests_(store, cells)) }, ss.getId());
-    return titles;
-  }, function () { throw new Error('lock-timeout'); });
+  return withStorageLock_(makeStorageTabs_, function () { throw new Error('lock-timeout'); });
+}
+// 아래 함수는 잠금을 얻은 뒤에 부릅니다.
+function makeStorageTabs_() {
+  var ss = openSpreadsheet_(), titles = newTabTitles_(), used = {};
+  ss.getSheets().forEach(function (s) {
+    used[s.getSheetId()] = true;
+    if (titles.indexOf(s.getName()) !== -1) throw structureError_(s.getName() + ' 탭이 이미 있음');
+  });
+  var requests = [], store = { tabs: {} }, cells = [], sheetId = 70261224;
+  titles.forEach(function (title) {
+    while (used[sheetId]) sheetId++;
+    used[sheetId] = true;
+    var table = StorageRules.TABLES.filter(function (t) { return StorageRules.TABS[t].title === title; })[0];
+    var head = table ? tableTitles_(table) : title === LOG_TAB_ ? LOG_TITLES_ : INFO_TITLES_;
+    store.tabs[title] = { sheetId: sheetId };
+    requests.push({ addSheet: { properties: { sheetId: sheetId, title: title, gridProperties: { rowCount: title === INFO_TAB_ ? 2 : 1000, columnCount: head.length, frozenRowCount: 1 } } } });
+    requests.push({ addProtectedRange: { protectedRange: { range: { sheetId: sheetId }, warningOnly: true, description: '앱이 저장하는 탭입니다. 수정은 앱에서 하십시오.' } } });
+    head.forEach(function (text, i) { cells.push({ tab: title, row: 0, col: i, value: text }); });
+  });
+  cells.push({ tab: INFO_TAB_, row: 1, col: 0, value: MODE_OLD_ }, { tab: INFO_TAB_, row: 1, col: 1, value: '1' });
+  Sheets.Spreadsheets.batchUpdate({ requests: requests.concat(cellRequests_(store, cells)) }, ss.getId());
+  return titles;
 }
 
 // 저장 형식을 바꿉니다. 저장과 같은 잠금을 쓰므로, 바꾸는 순간에 이전 형식의 저장이 끼어들지 않습니다.
 function setStorageMode_(mode) {
+  return withStorageLock_(function () { return changeStorageMode_(mode); }, function () { throw new Error('lock-timeout'); });
+}
+// 잠금을 얻은 뒤에 부릅니다.
+function changeStorageMode_(mode) {
   if ([MODE_OLD_, MODE_MOVING_, MODE_NEW_].indexOf(mode) === -1) throw new Error('storage-mode');
-  return withStorageLock_(function () {
-    var store = readStore_(openSpreadsheet_().getId(), false), cells = [], expect = [];
+  var id = openSpreadsheet_().getId(), store, cells = [], expect = [];
+  if (mode === MODE_MOVING_) {
+    // 저장을 먼저 막고 그 뒤에 복구하는 순서이므로, 자료 탭에 문제가 있거나 앞 요청을 확인하지 못해도 바꿉니다.
+    // 「이전 중」은 모든 저장을 거부하므로 안전합니다. 확인하지 못한 기록은 그대로 남습니다.
+    store = readInfoStore_(id);
+    if (store.info.mode !== MODE_OLD_ && settleBeforeMoving_(id)) store = readInfoStore_(id);
+  } else {
+    store = readStore_(id, false);
     if (mode === MODE_NEW_) parseStoreTables_(store); // 읽을 수 없는 자료로 새 방식을 시작하지 않습니다.
-    store.info.mode = mode;
-    versionCell_(store, store.info.version + 1, cells, expect);
-    cells.push({ tab: INFO_TAB_, row: 1, col: store.info.header['저장 형식'], value: mode });
-    Sheets.Spreadsheets.batchUpdate({ requests: cellRequests_(store, cells) }, store.id);
-    if (!verifyRows_(store.id, expect)) throw new Error('storage-mode-verify');
-    return mode;
-  }, function () { throw new Error('lock-timeout'); });
+  }
+  store.info.mode = mode;
+  versionCell_(store, store.info.version + 1, cells, expect);
+  cells.push({ tab: INFO_TAB_, row: 1, col: store.info.header['저장 형식'], value: mode });
+  Sheets.Spreadsheets.batchUpdate({ requests: cellRequests_(store, cells) }, store.id);
+  if (!verifyRows_(store.id, expect)) throw new Error('storage-mode-verify');
+  return mode;
+}
+// 「확인 중」인 요청이 있으면 마무리합니다. 마무리를 시도했으면 true 입니다(되돌리면 전체 버전이 바뀌므로 다시 읽어야 합니다).
+function settleBeforeMoving_(id) {
+  try {
+    if (isHalted_() || !properties_().getProperty(PENDING_PROPERTY_)) return false;
+    settlePending_(id);
+  } catch (err) { logError_('settle', err); }
+  return true;
+}
+// 「저장 정보」 탭만 읽습니다.
+function readInfoStore_(id) {
+  var store = { id: id, tabs: {} };
+  Sheets.Spreadsheets.get(id, { fields: 'sheets.properties(sheetId,title)' }).sheets.forEach(function (s) {
+    if (s.properties.title === INFO_TAB_) store.tabs[INFO_TAB_] = { sheetId: s.properties.sheetId || 0 };
+  });
+  if (!store.tabs[INFO_TAB_]) throw structureError_(INFO_TAB_ + ' 탭 없음');
+  store.info = parseInfo_(readRanges_(id, ["'" + INFO_TAB_ + "'"])[0]);
+  store.tabs[INFO_TAB_].header = store.info.header;
+  return store;
 }
 
 // ==== 저장 규칙 시작 - `도구\저장규칙 반영.js` 가 넣는 구간입니다. 고칠 때는 저장규칙.js 를 고친 뒤 다시 반영합니다 ====
-var STORAGE_RULE_VERSION = '39626c02c236498b';
+var STORAGE_RULE_VERSION = '6ed8d4d9bb054434';
 /**
  * 저장 규칙 - 고객사 자료를 행으로 나누어 저장할 때 서버와 화면이 함께 쓰는 대조 규칙의 원본입니다.
  *
@@ -1099,6 +1167,34 @@ var StorageRules = (function () {
     h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
     h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
     return (h2 >>> 0).toString(16) + '-' + (h1 >>> 0).toString(16);
+  }
+
+  // 번호 없는 이력의 번호를 내용과 「같은 내용 안에서의 순번」으로 계산합니다. 같은 자료를 다시 계산하면 같은 번호가
+  // 나오므로 두 번 옮기거나 가져와도 중복되지 않고, 같은 날 같은 내용으로 두 번 남긴 이력은 서로 다른 번호가 됩니다.
+  //   list 번호 없는 이력 [{ cid, addressId, type, date, memo }]
+  //   used 이미 번호가 있는 이력 { 번호: 이력 }. 같은 내용이 그 번호를 쓰고 있으면 다음 순번을 씁니다. 파일 가져오기처럼
+  //        이미 있는 이력과 같은 번호가 나와야 할 때는 넘기지 않습니다.
+  // 서로 다른 내용이 같은 번호가 되면 한쪽이 사라질 수 있으므로 중단합니다.
+  function logIds(list, used) {
+    var count = {}, holder = {};
+    function content(l) {
+      return JSON.stringify([l.cid, l.addressId, l.type, l.date, l.memo].map(function (v) { return isEmpty(v) ? '' : typeof v === 'object' ? stable(v) : String(v); }));
+    }
+    Object.keys(used || {}).forEach(function (id) { holder['#' + id] = content(used[id]); });
+    var taken = Object.keys(holder).length ? clone(holder) : {};
+    return list.map(function (l) {
+      var text = content(l), key = '#' + text, id;
+      for (;;) {
+        var n = own(count, key) || 0;
+        count[key] = n + 1;
+        id = 'log_' + shortHash(text + '#' + n);
+        var held = own(holder, '#' + id);
+        if (held !== undefined && held !== text) throw new Error('storage-rules-log-id');
+        if (own(taken, '#' + id) === undefined) break;
+      }
+      holder['#' + id] = text;
+      return id;
+    });
   }
 
   // ── 자료 모양 변환 ─────────────────────────────────────────────────────────
@@ -1745,7 +1841,7 @@ var StorageRules = (function () {
     LIVE: LIVE, TRASH: TRASH, MERGED: MERGED, PURGED: PURGED, DELETED: DELETED,
     UNCATEGORIZED_ID: UNCATEGORIZED_ID, CELL_LIMIT: CELL_LIMIT, ROUTE_LIMIT: ROUTE_LIMIT,
     TABLES: TABLES, TABS: TABS,
-    emptyTables: emptyTables, clone: clone, eq: eq, isEmpty: isEmpty,
+    emptyTables: emptyTables, clone: clone, eq: eq, isEmpty: isEmpty, validId: validId, shortHash: shortHash, logIds: logIds,
     flatten: flatten, assemble: assemble, representativePoint: representativePoint,
     toCells: toCells, fromCells: fromCells,
     diff: diff, buildGroups: buildGroups, applyGroup: applyGroup, applyRequest: applyRequest,

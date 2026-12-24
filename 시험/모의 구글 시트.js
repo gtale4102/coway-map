@@ -45,6 +45,10 @@ function applyBatch(book, requests) {
       const p = a.properties;
       if (work.some(s => s.title === p.title || s.id === p.sheetId)) throw apiError(400, 'Invalid requests: 이름이나 번호가 이미 있는 시트입니다.');
       work.push({ id: p.sheetId, title: p.title, rows: [], rowCount: p.gridProperties.rowCount, colCount: p.gridProperties.columnCount, frozen: p.gridProperties.frozenRowCount || 0, warningOnly: false });
+    } else if (kind === 'duplicateSheet') {
+      const from = find(a.sourceSheetId);
+      if (work.some(s => s.title === a.newSheetName)) throw apiError(400, 'Invalid requests: 이름이 이미 있는 시트입니다.');
+      work.push(Object.assign({}, from, { id: 1 + Math.max(...work.map(s => s.id)), title: a.newSheetName, rows: from.rows.map(r => (r || []).slice()) }));
     } else if (kind === 'deleteSheet') { const s = find(a.sheetId); work.splice(work.indexOf(s), 1); }
     else if (kind === 'addProtectedRange') find(a.protectedRange.range.sheetId).warningOnly = a.protectedRange.warningOnly === true;
     else if (kind === 'appendDimension') find(a.sheetId).rowCount += a.length;
@@ -99,7 +103,7 @@ class Server {
     this.cache = new Map();
     this.hooks = {};           // 실행 도중의 일을 흉내 낼 때 씁니다
     this.lockBusy = false; this.locked = false; this.bound = true;
-    this.unlockedWrites = 0; this.count = { batch: 0, get: 0 }; this.errors = [];
+    this.unlockedWrites = 0; this.count = { batch: 0, get: 0 }; this.errors = []; this.logs = [];
     this.session = { dead: false, list: null, rows: new Map(), writes: [] };
     if (!scripts.has(code)) scripts.set(code, new vm.Script(code, { filename: options.name || 'Code.js' }));
     this.context = vm.createContext(this.services());
@@ -176,7 +180,7 @@ class Server {
     };
     const text = s => ({ setMimeType() { return this; }, getContent: () => s });
     return {
-      console: { error: m => { self.errors.push(String(m)); }, log() {}, warn() {} },
+      console: { error: m => { self.errors.push(String(m)); }, log: m => { self.logs.push(String(m)); }, warn() {} },
       SpreadsheetApp: { getActiveSpreadsheet: g(() => self.bound ? spreadsheet : null), flush: g(() => self.flush()) },
       Sheets: { Spreadsheets: {
         get: g(() => { self.count.get++; self.hook('apiRead', 'get'); return { sheets: self.book.sheets.map(s => ({ properties: Object.assign({ title: s.title, gridProperties: { rowCount: s.rowCount, columnCount: s.colCount } }, s.id ? { sheetId: s.id } : {}) })) }; }),
@@ -189,7 +193,7 @@ class Server {
           self.hook('afterBatch', self.count.batch);
           return { replies: [] };
         }),
-        Values: { batchGet: g((id, q) => { self.count.get++; self.hook('apiRead', 'batchGet', q.ranges); return { valueRanges: Array.from(q.ranges, r => readRange(self.book, r)) }; }) }
+        Values: { batchGet: g((id, q) => { self.count.get++; self.hook('apiRead', 'batchGet', q.ranges); const out = { valueRanges: Array.from(q.ranges, r => readRange(self.book, r)) }; self.hook('apiDone', 'batchGet', q.ranges, out); return out; }) }
       } },
       LockService: { getScriptLock: () => ({
         tryLock: g(() => { self.hook('tryLock'); if (self.lockBusy) return false; self.locked = true; return true; }),

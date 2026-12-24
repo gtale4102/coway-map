@@ -1,0 +1,557 @@
+/**
+ * 서버 시험 - 실제 서버 코드(apps-script\Code.js)를 모의 구글 시트에서 doPost 로 불러 확인합니다. 더미 자료만 씁니다.
+ *
+ *   node "시험/서버 시험.js"            전체
+ *   node "시험/서버 시험.js" 9 17       번호를 골라서
+ * 환경 변수 SERVER_CODE 로 다른 서버 코드 파일을 지정할 수 있습니다(보호 규칙을 끈 사본을 시험할 때 씁니다).
+ */
+'use strict';
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const { Server, KILL, apiError } = require('./모의 구글 시트.js');
+const ROOT = path.join(__dirname, '..');
+const SR = require('../저장규칙.js');
+const { ruleVersion } = require('../도구/저장규칙 반영.js');
+
+const CODE = fs.readFileSync(process.env.SERVER_CODE || path.join(ROOT, 'apps-script/Code.js'), 'utf8').replace(/\r/g, '');
+const VERSION = ruleVersion(fs.readFileSync(path.join(ROOT, '저장규칙.js'), 'utf8'));
+const BASE_COMMIT = '14d67a75c835a41ed149cddefdae703faecc15af', BASE_SHA = '0b1859a85985fb3eb7544b0e6bf75d5997036617d7c33bdd276e15cb24c0eb62';
+
+const results = []; let current = '';
+const js = v => JSON.stringify(v);
+function check(name, ok, got) { results.push({ no: current, name, ok: !!ok, got: ok ? '' : (typeof got === 'string' ? got : js(got)) }); }
+function same(name, got, want) { check(name, js(got) === js(want), '나온 값 ' + js(got) + ' · 기대 ' + js(want)); }
+const copy = v => JSON.parse(JSON.stringify(v));
+// 항목 순서와 빈 값(빈 글자 · 값 없음)의 차이를 없앤 모양
+const canon = v => Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.keys(v).sort().reduce((r, k) => { const x = canon(v[k]); if (x !== null && x !== '') r[k] = x; return r; }, {}) : v === undefined ? null : v;
+
+// ── 더미 자료 ──
+const addr = (id, more) => Object.assign({ id, label: '본점', address: '더미로 ' + id, detail: '1층', lat: 37.5, lng: 127.1, contactName: '담당' + id, contactPhone: '010-1111-1111' }, more);
+const log = (id, more) => Object.assign({ id, type: 'call', date: '2026-12-01', memo: '이력' + id }, more);
+function customer(n, more) {
+  const c = { id: 'c' + n, name: '더미' + n, category: 'k1', memo: '메모' + n, owner: '태일', createdAt: '2026-01-01T00:00:00.000Z', addresses: [addr('a' + n), addr('b' + n, { lat: 35.2, lng: 129 })], logs: [log('l' + n, { addressId: 'a' + n })] };
+  Object.assign(c, more);
+  const p = c.addresses.find(a => a.lat); if (c.lat === undefined) { c.lat = p ? p.lat : null; c.lng = p ? p.lng : null; }
+  return c;
+}
+const sample = () => ({
+  customers: [1, 2, 3, 4].map(n => customer(n)),
+  categories: [{ id: 'k1', name: '분류1', color: '#111111' }, { id: 'k2', name: '분류2', color: '#222222' }, { id: 'cuc', name: '미분류', color: '#9ca3af' }],
+  manualFolders: [{ id: 'f1', name: '폴더1' }, { id: 'f2', name: '폴더2' }],
+  routeHistory: [], trash: []
+});
+
+// ── 서버 준비 ──
+// 표를 시트에 직접 넣습니다. 이전 도구(다음 묶음)가 할 일을 시험용으로 대신한 것입니다.
+function fill(book, tables) {
+  for (const t of SR.TABLES) {
+    const def = SR.TABS[t], sheet = book.sheet(def.title), titles = sheet.rows[0];
+    for (const id of Object.keys(tables[t])) { const c = SR.toCells(t, id, tables[t][id]); sheet.rows = sheet.rows.concat([titles.map(x => c[x])]); }
+    sheet.rowCount = Math.max(sheet.rowCount, sheet.rows.length + 5);
+  }
+}
+function newServer(data, options = {}) {
+  const s = new Server(CODE, { name: '서버' });
+  s.call('createStorageTabs_');
+  if (options.shuffle) options.shuffle(s.book);
+  fill(s.book, SR.flatten(data || sample()));
+  if (options.mode !== null) s.call('setStorageMode_', options.mode || '새 방식');
+  s.unlockedWrites = 0;
+  return s;
+}
+const load = s => { const r = s.post({ action: 'load' }); if (!r.ok) throw new Error('조회 실패 ' + js(r)); return r.data; };
+const versionOf = s => Number(s.book.values('저장 정보')[1][1]);
+let seq = 0;
+const send = (s, changes, more) => s.post(Object.assign({ action: 'apply', requestId: 'r' + (++seq), ruleVersion: VERSION, changes }, more));
+// 기기: 마지막으로 받은 자료를 기억하고, 고친 것만 변경 목록으로 만듭니다.
+class Device {
+  constructor(server, email) { this.s = server; this.email = email || 'user1@example.com'; this.refresh(); }
+  refresh() { this.state = load(this.s); return this; }
+  ops(edit) {
+    const base = SR.flatten(this.state), next = copy(this.state), intent = {};
+    edit(next, intent, id => next.customers.find(c => c.id === id) || next.trash.find(c => c.id === id));
+    this.next = next;
+    const d = SR.diff(base, SR.flatten(next), intent);
+    if (d.odd) throw new Error('까닭 없이 없어진 자료 ' + d.odd);
+    return d.ops;
+  }
+  save(edit, more) { return this.s.post(Object.assign({ action: 'apply', requestId: 'r' + (++seq), ruleVersion: VERSION, changes: this.ops(edit) }, more), this.email); }
+}
+const two = (data) => { const s = newServer(data); return [s, new Device(s), new Device(s, 'user2@example.com')]; };
+const find = (data, id) => data.customers.find(c => c.id === id);
+const trashOf = (data, id) => data.trash.find(c => c.id === id);
+const toTrash = id => (d) => { const c = d.customers.find(x => x.id === id); d.customers = d.customers.filter(x => x !== c); d.trash.unshift(Object.assign({}, c, { deletedAt: '2026-12-24T01:00:00.000Z' })); };
+const restore = id => (d) => { const c = d.trash.find(x => x.id === id); d.trash = d.trash.filter(x => x !== c); delete c.deletedAt; d.customers.push(c); };
+const purge = id => (d, intent) => { d.trash = d.trash.filter(x => x.id !== id); intent[id] = { purge: true }; };
+const merge = (into, ...from) => (d, intent) => {
+  const a = d.customers.find(c => c.id === into);
+  from.forEach(id => { const b = d.customers.find(c => c.id === id); a.addresses = a.addresses.concat(b.addresses); a.logs = a.logs.concat(b.logs); a.memo += ' / ' + b.memo; d.customers = d.customers.filter(c => c !== b); intent[id] = { into }; });
+};
+const split = (from, addrId, newId) => (d) => {
+  const c = d.customers.find(x => x.id === from), a = c.addresses.find(x => x.id === addrId);
+  const own = c.logs.filter(l => l.addressId === addrId);
+  c.addresses = c.addresses.filter(x => x !== a); c.logs = c.logs.filter(l => l.addressId !== addrId);
+  d.customers.push({ id: newId, name: c.name, category: c.category, memo: '', owner: c.owner, addresses: [a], logs: own, createdAt: '2026-12-24T00:00:00.000Z' });
+};
+const reasons = r => (r.conflicts || []).flatMap(c => c.items.map(i => i.reason + (i.can ? '+' : '-') + (i.field ? ':' + i.field : ''))).sort();
+const rowOf = (s, title, id) => { const v = s.book.values(title), at = v[0].indexOf(SR.TABS[SR.TABLES.find(t => SR.TABS[t].title === title)].idTitle), r = v.find((x, i) => i && x[at] === id); return r && Object.fromEntries(v[0].map((h, i) => [h, r[i] === undefined ? '' : r[i]])); };
+const logRows = s => { const v = s.book.values('변경 기록'); return v.slice(1).filter(r => r.some(x => x !== '' && x !== undefined)).map(r => Object.fromEntries(v[0].map((h, i) => [h, r[i] === undefined ? '' : r[i]]))); };
+// 「저장 정보」의 버전과 변경 기록을 뺀 자료 탭의 내용
+const dataSnapshot = s => js(SR.TABLES.map(t => s.book.values(SR.TABS[t].title).map(r => { const o = r.slice(); while (o.length && (o[o.length - 1] === '' || o[o.length - 1] === undefined)) o.pop(); return o; }).filter(r => r.length)));
+const blobOf = s => js(s.book.values('데이터') || []);
+
+const TESTS = {};
+TESTS[1] = ['이전 방식의 네 액션이 기준 코드와 같음', () => {
+  const base = execFileSync('git', ['cat-file', 'blob', BASE_COMMIT + ':apps-script/Code.js'], { cwd: ROOT, maxBuffer: 1e8 }).toString('utf8');
+  same('기준 코드 해시', crypto.createHash('sha256').update(base).digest('hex'), BASE_SHA);
+  const old = JSON.stringify({ customers: [{ id: 'c1', name: '더미1', logs: [] }, { id: 'c2', name: '더미2' }], categories: [], routeHistory: [], trash: [{ id: 't1' }], extra: { a: 1 } });
+  const big = JSON.stringify({ customers: Array.from({ length: 900 }, (_, i) => ({ id: 'c' + i, name: '더미' + i, memo: '가나다😀'.repeat(20) })) });
+  const steps = [
+    ['ping', { action: 'ping' }], ['처음 조회', { action: 'load' }], ['저장', { action: 'save', payload: old }], ['조회', { action: 'load' }],
+    ['이력 추가', { action: 'appendLog', customerId: 'c1', addressId: 'a1', logType: 'call', logDate: '2026-12-24', logMemo: '=메모' }],
+    ['이력 추가(주소 없음 · 이력 배열 없음)', { action: 'appendLog', customerId: 'c2', logType: 'sms', logDate: '2026-12-24' }],
+    ['이력 추가(글자가 아닌 메모)', { action: 'appendLog', customerId: 'c2', logType: 'visit', logDate: '2026-12-24', logMemo: 12 }],
+    ['이력 추가(고객사 없음)', { action: 'appendLog', customerId: 'zz', logType: 'call', logDate: '2026-12-24' }],
+    ['이력 추가(고객사 번호 모양이 다름)', { action: 'appendLog', customerId: 7, logType: 'call', logDate: '2026-12-24' }],
+    ['이력 추가(휴지통 고객사)', { action: 'appendLog', customerId: 't1', logType: 'call', logDate: '2026-12-24' }],
+    ['이력 추가(유형 없음)', { action: 'appendLog', customerId: 'c1', logDate: '2026-12-24' }],
+    ['이력 추가(날짜 없음)', { action: 'appendLog', customerId: 'c1', logType: 'call' }],
+    ['조회 2', { action: 'load' }], ['저장(내용 없음)', { action: 'save' }], ['저장(잘못된 JSON)', { action: 'save', payload: '{"a":' }],
+    ['큰 자료 저장', { action: 'save', payload: big }], ['큰 자료 조회', { action: 'load' }], ['줄어든 자료 저장', { action: 'save', payload: old }], ['줄어든 자료 조회', { action: 'load' }],
+    ['글자가 아닌 저장 내용', { action: 'save', payload: 5 }], ['조회 3', { action: 'load' }], ['모르는 액션', { action: 'zzz' }],
+    ['로그인 없음', { action: 'load' }, null], ['승인되지 않은 계정', { action: 'load' }, 'other@example.com']
+  ];
+  for (const withTabs of [false, true]) {
+    const a = new Server(base, { name: '기준' }), b = new Server(CODE, { name: '서버' }), tag = withTabs ? '새 탭 있음 · ' : '';
+    if (withTabs) b.call('createStorageTabs_');
+    for (const [name, body, email] of steps) {
+      const x = a.post(body, email === undefined ? undefined : email), y = b.post(body, email === undefined ? undefined : email);
+      check(tag + name, js(x) === js(y) && blobOf(a) === blobOf(b), js([x, y]).slice(0, 300));
+    }
+    const both = (name, prepare, body) => { prepare(a); prepare(b); const x = a.post(body), y = b.post(body); check(tag + name, js(x) === js(y) && blobOf(a) === blobOf(b), js([x, y])); };
+    const append = { action: 'appendLog', customerId: 'c1', logType: 'call', logDate: '2026-12-24' };
+    for (const [n, body] of [['저장', { action: 'save', payload: old }], ['이력 추가', append], ['조회', { action: 'load' }]]) both('잠금 대기 초과 ' + n, s => { s.lockBusy = true; }, body);
+    both('잠금 풀린 뒤 저장', s => { s.lockBusy = false; }, { action: 'save', payload: old });
+    for (const [n, cell] of [['깨진 JSON', '{"customers":['], ['칸 번호 어긋남', '~1/3:{'], ['이전 한 칸 형식', old]]) {
+      both(n + ' 조회', s => s.book.setCell('데이터', 0, 0, cell), { action: 'load' });
+      both(n + ' 이력 추가', () => {}, append);
+    }
+    for (const body of [{ action: 'load' }, append, { action: 'save', payload: old }, { action: 'ping' }]) both('시트가 연결되지 않음 ' + body.action, s => { s.bound = false; }, body);
+    a.bound = b.bound = true;
+    same(tag + 'GET 요청', JSON.parse(a.run(() => a.context.doGet({})).getContent()), JSON.parse(b.run(() => b.context.doGet({})).getContent()));
+    same(tag + '읽을 수 없는 본문', a.postRaw('{'), b.postRaw('{'));
+    const before = blobOf(b), r = [send(b, []), b.post({ action: 'discard', requestId: 'x' })];
+    check(tag + '새 저장 액션은 거부', r.every(x => !x.ok && x.outcome === 'wait') && blobOf(b) === before, r);
+  }
+}];
+TESTS[2] = ['서로 다른 항목 수정', () => {
+  const [s, A, B] = two();
+  const r1 = A.save((d, i, c) => { c('c1').memo = 'A 메모'; }), r2 = B.save((d, i, c) => { c('c1').name = '더미1B'; c('c1').addresses[0].contactPhone = '010-2222-2222'; });
+  check('둘 다 저장됨', r1.ok && r2.ok, [r1, r2]);
+  const c = find(load(s), 'c1');
+  same('두 수정이 모두 있음', [c.memo, c.name, c.addresses[0].contactPhone], ['A 메모', '더미1B', '010-2222-2222']);
+  same('전체 버전이 저장마다 오름', r2.version, r1.version + 1);
+  same('수정 계정', rowOf(s, '고객사', 'c1')['수정 계정'], 'user2@example.com');
+  same('잠금 밖에서 쓴 횟수', s.unlockedWrites, 0);
+}];
+TESTS[3] = ['같은 항목을 다르게 수정', () => {
+  const [s, A, B] = two();
+  A.save((d, i, c) => { c('c1').memo = 'A 메모'; });
+  const v = versionOf(s), r = B.save((d, i, c) => { c('c1').memo = 'B 메모'; c('c2').memo = '함께 보낸 수정'; });
+  same('충돌 응답', [r.ok, r.outcome, reasons(r)], [false, 'conflict', ['different+:memo']]);
+  const item = r.conflicts[0].items[0];
+  same('항목과 서버의 현재 값', [r.conflicts[0].customers, item.id, item.field, item.current, item.mine], [['c1'], 'c1', 'memo', 'A 메모', 'B 메모']);
+  same('시트는 먼저 저장한 값', [find(load(s), 'c1').memo, find(load(s), 'c2').memo, versionOf(s)], ['A 메모', '메모2', v]);
+}];
+TESTS[4] = ['설계안 「충돌 처리」 표', () => {
+  let [s, A, B] = two(), r;
+  A.save((d, i, c) => { c('c1').memo = 'A'; }); r = B.save((d, i, c) => { c('c1').memo = 'B'; });
+  same('줄1 같은 항목 - 상대 값과 내 값', reasons(r), ['different+:memo']);
+  [s, A, B] = two(); A.save((d, i, c) => { c('c1').addresses[0].contactName = '새 담당'; }); r = B.save(toTrash('c1'));
+  same('줄2 상대가 수정한 고객사를 휴지통으로 - 이동하고 알림', [r.ok, r.notices.map(n => n.kind + n.id), trashOf(load(s), 'c1').addresses[0].contactName], [true, ['changed-by-otherc1'], '새 담당']);
+  [s, A, B] = two(); r = B.save(toTrash('c1'));
+  same('줄2 상대 수정이 없으면 알림 없음', [r.ok, r.notices], [true, []]);
+  [s, A, B] = two(); A.save(toTrash('c1'));
+  r = B.save((d, i, c) => { c('c1').memo = 'B'; }); same('줄3 휴지통 고객사 수정', reasons(r), ['in-trash+']);
+  r = B.save((d, i, c) => { c('c1').addresses.push(addr('n1')); }); same('줄3 휴지통 고객사에 주소 추가', reasons(r), ['in-trash+']);
+  r = B.save((d, i, c) => { c('c1').addresses[0].detail = '2층'; }); same('줄3 휴지통 고객사의 주소 수정', reasons(r), ['in-trash+']);
+  r = B.save((d, i, c) => { c('c1').addresses.pop(); i.b1 = { del: true }; }); same('줄3 휴지통 고객사의 주소 삭제', reasons(r), ['in-trash+']);
+  r = B.save(split('c1', 'a1', 'n9')); check('줄3 휴지통 고객사의 주소 분리', !r.ok && reasons(r).every(x => x === 'in-trash+'), r);
+  r = B.save((d, i, c) => { c('c1').logs.push(log('n2')); });
+  same('줄4 휴지통 고객사에 이력 추가 - 저장하고 알림', [r.ok, r.notices.map(n => n.kind), trashOf(load(s), 'c1').logs.map(l => l.id)], [true, ['log-in-trash'], ['l1', 'n2']]);
+  B.refresh(); r = B.save(d => { restore('c1')(d); d.customers.find(c => c.id === 'c1').memo = '복원하고 저장'; });
+  same('줄3 「복원하고 저장」', [r.ok, find(load(s), 'c1').memo], [true, '복원하고 저장']);
+  [s, A, B] = two(); A.save(merge('c2', 'c1'));
+  r = B.save((d, i, c) => { c('c1').addresses.push(addr('n1')); c('c1').logs.push(log('n2')); });
+  const c2 = find(load(s), 'c2');
+  same('줄5 병합된 고객사에 주소 · 이력 추가 - 합쳐진 고객사에', [r.ok, c2.addresses.map(a => a.id), c2.logs.map(l => l.id), r.notices.map(n => n.kind)], [true, ['a2', 'b2', 'a1', 'b1', 'n1'], ['l1', 'l2', 'n2'], ['moved-to-merged', 'moved-to-merged']]);
+  r = B.save((d, i, c) => { c('c1').memo = 'B'; }); same('줄6 병합된 고객사 수정', reasons(r), ['merged-']);
+  r = B.save(merge('c3', 'c1')); check('줄6 다른 곳에 병합 - 먼저 실행한 병합 유지', r.outcome === 'conflict' && reasons(r).includes('merged-') && find(load(s), 'c2').addresses.length === 5, r);
+  // 병합하면 대상 고객사의 메모가 합쳐집니다. 두 기기의 결과가 같으면 바꿀 것이 없고, 다르면 같은 항목을 다르게 수정한 것입니다.
+  r = B.save(merge('c2', 'c1')); same('줄6 같은 곳에 똑같이 병합 - 이미 이루어짐', [r.ok, find(load(s), 'c2').memo, find(load(s), 'c2').addresses.length], [true, '메모2 / 메모1', 5]);
+  r = B.save((d, i, c) => { merge('c2', 'c1')(d, i); c('c2').memo += ' / B 가 더 적음'; }); same('줄6 같은 곳에 병합했으나 메모가 다름 - 메모만 충돌', [r.outcome, reasons(r)], ['conflict', ['different+:memo']]);
+  [s, A, B] = two(); A.save((d, i, c) => { c('c1').addresses.pop(); i.b1 = { del: true }; });
+  r = B.save((d, i, c) => { c('c1').addresses[1].detail = '9층'; }); same('줄7 삭제한 주소 수정', reasons(r), ['deleted-']);
+  A.refresh().save(toTrash('c1')); A.refresh().save(purge('c1'));
+  r = B.save((d, i, c) => { c('c1').memo = 'B'; }); same('줄7 영구 삭제한 고객사 수정', reasons(r), ['purged-']);
+  r = B.save((d, i, c) => { c('c1').logs.push(log('n7')); }); same('줄7 영구 삭제한 고객사에 이력 추가', reasons(r), ['no-customer-']);
+  [s, A, B] = two(); A.save((d, i) => { d.categories = d.categories.filter(k => k.id !== 'k2'); d.manualFolders = d.manualFolders.filter(f => f.id !== 'f1'); i.k2 = { del: true }; i.f1 = { del: true }; });
+  r = B.save((d, i, c) => { c('c1').category = 'k2'; c('c1').manualFolderId = 'f1'; });
+  const c1 = find(load(s), 'c1');
+  same('줄8 삭제한 분류 · 폴더에 지정', [r.ok, r.notices.map(n => n.kind), c1.category, c1.manualFolderId], [true, ['category-missing', 'folder-missing'], 'cuc', undefined]);
+  // 줄9(속한 분류 · 폴더 삭제, 복원)는 15번에서 확인합니다.
+  [s, A, B] = two(); r = A.save((d, i) => { d.categories = d.categories.filter(k => k.id !== 'k1'); i.k1 = { del: true }; });
+  same('줄9 속한 분류 삭제', [r.ok, load(s).customers.map(c => c.category)], [true, ['cuc', 'cuc', 'cuc', 'cuc']]);
+  r = A.refresh().save((d, i) => { d.categories = d.categories.filter(k => k.id !== 'cuc'); i.cuc = { del: true }; }); same('미분류는 삭제하지 않음', reasons(r), ['protected-']);
+}];
+TESTS[5] = ['세 곳 병합 중 한 곳을 상대가 먼저 수정', () => {
+  const [s, A, B] = two();
+  A.save((d, i, c) => { c('c3').memo = '상대가 먼저 수정'; });
+  const before = dataSnapshot(s), r = B.save((d, i, c) => { merge('c1', 'c2', 'c3')(d, i); c('c4').memo = '관계없는 수정'; });
+  check('충돌', r.outcome === 'conflict' && reasons(r).includes('different+'), r);
+  same('요청 전체가 저장되지 않음', dataSnapshot(s), before);
+  same('충돌한 묶음의 고객사', r.conflicts.map(c => c.customers.slice().sort()), [['c1', 'c2', 'c3']]);
+  const r2 = new Device(s).save(merge('c1', 'c2', 'c3')), c = find(load(s), 'c1');
+  same('다시 받은 뒤에는 저장', [r2.ok, c.addresses.map(a => a.id), c.logs.length, load(s).customers.length], [true, ['a1', 'b1', 'a2', 'b2', 'a3', 'b3'], 3, 2]);
+}];
+TESTS[6] = ['주소를 별도 고객사로 분리', () => {
+  let [s, A, B] = two();
+  B.save((d, i, c) => { c('c1').logs.push(log('n1', { addressId: 'a1' })); });
+  let r = A.save(split('c1', 'a1', 'c9')), d = load(s);
+  same('두 고객사와 이력이 함께 저장(상대가 방금 남긴 이력 포함)', [r.ok, find(d, 'c1').addresses.map(a => a.id), find(d, 'c1').logs.map(l => l.id), find(d, 'c9').addresses.map(a => a.id), find(d, 'c9').logs.map(l => l.id)], [true, ['b1'], [], ['a1'], ['l1', 'n1']]);
+  same('대표 좌표도 나뉨', [find(d, 'c1').lat, find(d, 'c9').lat], [35.2, 37.5]);
+  [s, A, B] = two();
+  B.save((x, i, c) => { c('c1').addresses.shift(); i.a1 = { del: true }; });
+  const before = dataSnapshot(s); r = A.save(split('c1', 'a1', 'c9'));
+  same('충돌하면 함께 저장되지 않음', [r.outcome, dataSnapshot(s) === before, r.conflicts.length], ['conflict', true, 1]);
+}];
+TESTS[7] = ['병합한 뒤 휴지통 · 다시 병합', () => {
+  const [s, A] = two();
+  A.save(merge('c2', 'c1')); A.refresh().save(toTrash('c2'));
+  let t = trashOf(load(s), 'c2');
+  same('병합 뒤 휴지통', [t.addresses.map(a => a.id), t.logs.map(l => l.id)], [['a2', 'b2', 'a1', 'b1'], ['l1', 'l2']]);
+  A.refresh().save(restore('c2')); A.refresh().save(merge('c3', 'c2'));
+  const c = find(load(s), 'c3');
+  same('다시 병합', [c.addresses.map(a => a.id).sort(), c.logs.map(l => l.id).sort(), load(s).customers.map(x => x.id)], [['a1', 'a2', 'a3', 'b1', 'b2', 'b3'], ['l1', 'l2', 'l3'], ['c3', 'c4']]);
+  const B = new Device(s);
+  check('한 번에 병합하고 휴지통으로', (() => { const r = B.save((d, i) => { merge('c4', 'c3')(d, i); toTrash('c4')(d); }); const x = trashOf(load(s), 'c4'); return r.ok && x.addresses.length === 8 && x.logs.length === 4; })(), load(s).trash);
+}];
+TESTS[8] = ['같은 요청 번호를 두 번 보냄', () => {
+  const [s, A] = two(), changes = A.ops((d, i, c) => { c('c1').logs.push(log('n1')); c('c1').category = 'zz'; });
+  const r1 = send(s, changes, { requestId: 'same' }), snap = s.book.snapshot(), r2 = send(s, changes, { requestId: 'same' });
+  same('한 번만 적용', [r1.ok, r2.ok, r2.again, s.book.snapshot() === snap, find(load(s), 'c1').logs.length], [true, true, true, true, 2]);
+  same('두 번째 응답에도 알림이 실림', [r1.notices.map(n => n.kind), r2.notices], [['category-missing'], r1.notices]);
+  const e1 = send(s, [], { requestId: 'empty' }), v = versionOf(s), e2 = send(s, [], { requestId: 'empty' });
+  same('바뀐 값이 없는 요청', [e1.ok, e2.ok, e2.again, versionOf(s), logRows(s).filter(r => r['요청 번호'] === 'empty').map(r => r['항목'])], [true, true, true, v, ['변경 없음']]);
+}];
+TESTS[9] = ['저장 도중에 멈춤', () => {
+  const points = {
+    '저장 직전': h => { h.beforeBatch = function () { this.kill(); }; },
+    '저장 직후': h => { h.afterBatch = function () { this.kill(); }; },
+    '확인 뒤 「확인 중」을 지우기 직전': h => { h.deleteProperty = function () { this.kill(); }; },
+    '저장됐는데 API 가 오류로 답함': h => { h.afterBatch = function () { throw apiError(503, 'The service is currently unavailable.'); }; }
+  };
+  for (const name of Object.keys(points)) for (const next of ['같은 번호를 다시 보냄', '다음 저장이 먼저 옴', '이전 화면의 이력 추가가 먼저 옴']) {
+    const [s, A, B] = two(), changes = A.ops((d, i, c) => { c('c1').memo = 'A 메모'; c('c1').logs.push(log('n1')); });
+    points[name](s.hooks); for (const k of Object.keys(s.hooks)) s.hooks[k] = s.hooks[k].bind(s);
+    const first = send(s, changes, { requestId: 'stop' }); s.hooks = {};
+    const pending = !!s.properties.STORAGE_PENDING_REQUEST, written = name !== '저장 직전';
+    check(name + ' · 「확인 중」이 남음', pending && (first === KILL || first.outcome === 'wait'), first);
+    if (next !== '같은 번호를 다시 보냄') {
+      const r = next.startsWith('다음') ? B.save((d, i, c) => { c('c2').memo = 'B 메모'; }) : s.post({ action: 'appendLog', customerId: 'c2', logType: 'call', logDate: '2026-12-24' });
+      check(name + ' · ' + next, r.ok && !s.properties.STORAGE_PENDING_REQUEST, r);
+      same(name + ' · ' + next + ' - 앞 요청의 자료', find(load(s), 'c1').memo, written ? 'A 메모' : '메모1');
+    }
+    const again = send(s, changes, { requestId: 'stop' }), c = find(load(s), 'c1');
+    same(name + ' · ' + next + ' - 한 번만 적용', [again.ok, !!again.again, c.memo, c.logs.map(l => l.id), !!s.properties.STORAGE_PENDING_REQUEST], [true, written, 'A 메모', ['l1', 'n1'], false]);
+  }
+}];
+// 저장한 값이 시트에서 다르게 읽히는 상황: 일괄 처리 직후 그 칸을 다른 값으로 바꿉니다.
+const spoil = (s, title, id, column, times) => { let n = 0; s.hooks.afterBatch = () => { if (n++ >= times) return; const v = s.book.values(title), r = v.findIndex((x, i) => i && x[0] === id); s.book.setCell(title, r, v[0].indexOf(column), '다른 값'); }; };
+TESTS[10] = ['저장 뒤 확인이 다름', () => {
+  let [s, A] = two(), before = dataSnapshot(s), v = versionOf(s);
+  spoil(s, '고객사', 'c1', '메모', 1);
+  let r = A.save((d, i, c) => { c('c1').memo = 'A 메모'; c('c1').logs.push(log('n1')); }, { requestId: 'bad' });
+  same('되돌리기 성공', [r.ok, r.outcome, r.error, dataSnapshot(s) === before, versionOf(s), !!s.properties.STORAGE_PENDING_REQUEST, !!s.properties.STORAGE_HALTED], [false, 'verify', 'verify-failed', true, v + 2, false, false]);
+  same('요청 번호는 처리되지 않은 것으로', logRows(s).filter(x => x['요청 번호'] === 'bad').length, 0);
+  s.hooks = {}; r = A.save((d, i, c) => { c('c1').memo = 'A 메모'; }, { requestId: 'bad' });
+  same('다시 보내면 저장', [r.ok, !!r.again, find(load(s), 'c1').memo], [true, false, 'A 메모']);
+  [s, A] = two(); spoil(s, '고객사', 'c1', '메모', 9);
+  r = A.save((d, i, c) => { c('c1').memo = 'A 메모'; });
+  same('되돌리기 실패 - 저장 중단', [r.outcome, r.error, !!s.properties.STORAGE_HALTED], ['wait', 'halted', true]);
+  s.hooks = {}; const l = s.post({ action: 'load' }); same('조회는 정상이고 중단 여부가 실림', [l.ok, l.halted, l.data.customers.length], [true, true, 4]);
+  // 저장 직후 멈춘 요청의 확인을 이어받았는데 값이 다른 경우
+  [s, A] = two(); before = dataSnapshot(s);
+  s.hooks.afterBatch = () => { s.book.setCell('고객사', 1, s.book.values('고객사')[0].indexOf('메모'), '다른 값'); s.kill(); };
+  A.save((d, i, c) => { c('c1').memo = 'A 메모'; c('c1').addresses.push(addr('n1')); }, { requestId: 'late' }); s.hooks = {}; v = versionOf(s);
+  r = s.post({ action: 'discard', requestId: 'other' });
+  same('이어받은 확인이 다르면 변경 기록의 이전 값으로', [r.ok, dataSnapshot(s) === before, versionOf(s), logRows(s).map(x => x['요청 번호'])], [true, true, v + 2, ['other']]);
+  // 영구 삭제는 이전 값을 남기지 않으므로 되돌리지 못합니다.
+  [s, A] = two(); A.save(toTrash('c1')); A.refresh();
+  s.hooks.afterBatch = () => { s.book.setCell('고객사', 1, s.book.values('고객사')[0].indexOf('메모'), '다른 값'); s.kill(); };
+  A.save(purge('c1')); s.hooks = {}; r = send(s, []);
+  same('이어받은 영구 삭제의 확인이 다르면 저장 중단', [r.outcome, r.error, !!s.properties.STORAGE_HALTED, s.post({ action: 'load' }).ok], ['wait', 'halted', true, true]);
+  // 확인 자체를 하지 못함
+  [s, A] = two(); s.hooks.afterBatch = () => { s.hooks.apiRead = () => { throw apiError(503, 'unavailable'); }; };
+  r = A.save((d, i, c) => { c('c1').memo = 'A 메모'; }, { requestId: 'unread' });
+  same('확인하지 못하면 「확인 중」으로 남김', [r.outcome, !!s.properties.STORAGE_PENDING_REQUEST], ['wait', true]);
+  const still = send(s, []); same('앞 요청을 확인하지 못하면 다음 저장도 대기', [still.outcome, still.error], ['wait', 'previous-unverified']);
+  s.hooks = {}; r = send(s, [], { requestId: 'unread' }); same('다시 보내면 저장됨', [r.ok, r.again], [true, true]);
+}];
+TESTS[11] = ['저장 중단 상태의 여섯 액션', () => {
+  const [s, A] = two(); s.properties.STORAGE_HALTED = '{}'; const snap = s.book.snapshot();
+  const r = [A.save((d, i, c) => { c('c1').memo = 'x'; }), s.post({ action: 'discard', requestId: 'q' }), s.post({ action: 'appendLog', customerId: 'c1', logType: 'call', logDate: '2026-12-24' }), s.post({ action: 'save', payload: '{}' })];
+  same('넷은 거부', r.map(x => [x.ok, x.error]), [[false, 'halted'], [false, 'halted'], [false, 'halted'], [false, 'save-blocked']]);
+  same('자료 변화 없음', s.book.snapshot(), snap);
+  same('조회와 로그인 확인은 정상', [s.post({ action: 'load' }).ok, s.post({ action: 'load' }).halted, s.post({ action: 'ping' })], [true, true, { ok: true, email: 'user1@example.com' }]);
+}];
+TESTS[12] = ['폐기', () => {
+  const [s, A] = two(), changes = A.ops((d, i, c) => { c('c1').memo = '늦게 도착'; });
+  const d1 = s.post({ action: 'discard', requestId: 'gone' }), before = dataSnapshot(s), late = send(s, changes, { requestId: 'gone' });
+  same('폐기한 번호가 뒤늦게 도착하면 거부', [d1.ok, d1.result, late.outcome, late.error, dataSnapshot(s) === before], [true, 'discarded', 'reject', 'discarded', true]);
+  same('같은 번호를 다시 폐기', s.post({ action: 'discard', requestId: 'gone' }).result, 'discarded');
+  send(s, changes, { requestId: 'done' }); const d2 = s.post({ action: 'discard', requestId: 'done' });
+  same('이미 저장된 번호의 폐기는 저장됨으로', [d2.ok, d2.result, find(load(s), 'c1').memo], [true, 'saved', '늦게 도착']);
+  s.hooks.afterBatch = () => s.kill(); const c2 = new Device(s).ops((d, i, c) => { c('c2').memo = '응답을 못 받음'; }); send(s, c2, { requestId: 'cut' }); s.hooks = {};
+  same('저장 직후 멈춘 번호의 폐기도 저장됨으로', s.post({ action: 'discard', requestId: 'cut' }).result, 'saved');
+  same('번호 없는 폐기', s.post({ action: 'discard' }).outcome, 'reject');
+}];
+TESTS[13] = ['거부와 대기의 구분', () => {
+  const edit = (d, i, c) => { c('c1').memo = '수정'; };
+  const run = (name, prepare, want, change) => {
+    const [s, A] = two(), changes = A.ops(change || edit); prepare(s); const before = dataSnapshot(s), v = versionOf(s), r = send(s, changes);
+    check(name, r.ok === false && r.outcome === want[0] && (!want[1] || r.error === want[1]) && dataSnapshot(s) === before && versionOf(s) === v, r);
+    return [s, changes];
+  };
+  run('한 칸 5만 자 초과', () => {}, ['reject', 'too-long'], (d, i, c) => { c('c1').memo = '가'.repeat(50001); });
+  { const [s, A] = two(); const r = A.save((d, i, c) => { c('c1').memo = '가'.repeat(50000); }); check('한 칸 5만 자는 저장', r.ok && find(load(s), 'c1').memo.length === 50000, r); }
+  const failing = (code, message) => s => { s.hooks.beforeBatch = () => { throw apiError(code, message); }; };
+  run('API 가 요청 내용이 잘못됐다고 답함', failing(400, 'Invalid requests[1].updateCells: 하나에 셀에 허용되는 최대 문자수 50000개를 초과해서 입력했습니다.'), ['reject', 'invalid-content']);
+  run('일시 장애 503', failing(503, 'The service is currently unavailable.'), ['wait', 'sheets-api']);
+  run('권한 오류 403', failing(403, 'The caller does not have permission'), ['wait', 'sheets-api']);
+  run('한도 오류 429', failing(429, 'Quota exceeded'), ['wait', 'sheets-api']);
+  run('탭이 없어졌다는 400', failing(400, 'Invalid requests[0].updateCells: No grid with id: 5'), ['wait', 'sheets-api']);
+  run('행 범위를 벗어났다는 400', failing(400, 'Invalid requests[0].updateCells: GridCoordinate.rowIndex[50000] is after last row in grid[49999]'), ['wait', 'sheets-api']);
+  run('종류를 알 수 없는 400', failing(400, 'Request contains an invalid argument.'), ['wait', 'sheets-api']);
+  run('시트 크기 한도 400', failing(400, 'This action would increase the number of cells in the workbook above the limit of 10000000 cells.'), ['wait', 'sheets-api']);
+  run('종류를 알 수 없는 오류', s => { s.hooks.beforeBatch = () => { throw new Error('?'); }; }, ['wait', 'sheets-api']);
+  run('읽기 일시 장애', s => { s.hooks.apiRead = () => { throw apiError(500, 'Internal error'); }; }, ['wait', 'sheets-api']);
+  run('스크립트 속성 장애', s => { s.hooks.setProperty = () => { throw new Error('properties'); }; }, ['wait', 'server-error']);
+  run('열 제목 없음', s => s.book.setCell('고객사', 0, s.book.values('고객사')[0].indexOf('메모'), '비고'), ['wait', 'sheet-structure']);
+  run('열 제목 중복', s => { s.book.sheet('주소').colCount++; s.book.setCell('주소', 0, s.book.values('주소')[0].length, '주소'); }, ['wait', 'sheet-structure']);
+  run('변경 기록의 열 제목 없음', s => s.book.setCell('변경 기록', 0, 0, '번호'), ['wait', 'sheet-structure']);
+  run('행 번호가 지워짐', s => s.book.setCell('고객사', 2, 0, ''), ['wait', 'sheet-structure']);
+  run('행 번호 중복', s => s.book.setCell('고객사', 2, 0, 'c1'), ['wait', 'sheet-structure']);
+  run('잠금 대기 초과', s => { s.lockBusy = true; }, ['wait', 'lock-timeout']);
+  const [s] = two();
+  for (const [name, changes] of [['목록이 아님', {}], ['모르는 표', [{ t: 'zz', k: 'add', id: 'a', row: {} }]], ['번호 없음', [{ t: 'cust', k: 'add', row: {} }]], ['정해진 이름과 겹치는 번호', [{ t: 'cust', k: 'add', id: 'constructor', row: {} }]], ['바꿀 수 없는 항목', [{ t: 'cust', k: 'set', id: 'c1', set: { into: [null, 'c2'] } }]], ['모르는 상태', [{ t: 'cust', k: 'set', id: 'c1', set: { status: ['사용', '영구 삭제'] } }]], ['고객사 없는 주소', [{ t: 'addr', k: 'add', id: 'z', row: { address: 'x' } }]]]) {
+    const before = s.book.snapshot(), r = send(s, changes); check('모양이 잘못된 요청 - ' + name, r.outcome === 'reject' && r.error === 'invalid-request' && s.book.snapshot() === before, r);
+  }
+}];
+TESTS[14] = ['규칙 버전', () => {
+  const [s, A] = two(), changes = A.ops((d, i, c) => { c('c1').memo = 'x'; }), before = s.book.snapshot();
+  const r = [send(s, changes, { ruleVersion: 'other' }), send(s, changes, { ruleVersion: undefined })];
+  same('다르거나 없으면 거부', [r.map(x => [x.outcome, x.error, x.ruleVersion]), s.book.snapshot() === before], [[['wait', 'rule-version', VERSION], ['wait', 'rule-version', VERSION]], true]);
+  const a = s.post({ action: 'appendLog', customerId: 'c1', addressId: 'a1', logType: 'visit', logDate: '2026-12-24', logMemo: '이전 화면' }, 'user2@example.com');
+  const l = find(load(s), 'c1').logs[1], row = rowOf(s, '컨택 이력', l.id);
+  same('이전 화면의 이력 추가는 저장', [a, l.type, l.date, l.memo, l.addressId, row['기록 계정'], !!row['기록 시각'], logRows(s).length > 0], [{ ok: true }, 'visit', '2026-12-24', '이전 화면', 'a1', 'user2@example.com', true, true]);
+  A.save(merge('c2', 'c1')); A.refresh().save(toTrash('c3')); const add = id => s.post({ action: 'appendLog', customerId: id, logType: 'call', logDate: '2026-12-24', logMemo: '늦은 이력' });
+  same('병합된 고객사 · 휴지통 고객사 · 없는 고객사', [add('c1'), add('c3'), add('zz'), s.post({ action: 'appendLog', customerId: 'c2' })], [{ ok: true }, { ok: true }, { ok: false, error: 'customer-not-found' }, { ok: false, error: 'invalid-params' }]);
+  const d = load(s); same('저장된 위치', [find(d, 'c2').logs.filter(x => x.memo === '늦은 이력').length, trashOf(d, 'c3').logs.filter(x => x.memo === '늦은 이력').length], [1, 1]);
+}];
+TESTS[15] = ['분류 · 폴더 삭제와 복원', () => {
+  const data = sample(); data.customers[0].manualFolderId = 'f1'; data.customers[1].manualFolderId = 'f1'; data.customers[1].category = 'k2';
+  const [s, A, B] = two(data);
+  A.save(toTrash('c2')); A.refresh();
+  const r = A.save((d, i) => { d.categories = d.categories.filter(k => k.id === 'cuc'); d.manualFolders = d.manualFolders.filter(f => f.id !== 'f1'); i.k1 = i.k2 = i.f1 = { del: true }; });
+  let d = load(s);
+  same('속한 고객사가 바뀌고 알림에 실림', [r.ok, find(d, 'c1').category, find(d, 'c1').manualFolderId, r.notices.filter(n => n.id === 'c1').map(n => n.kind), d.categories.map(k => k.id), d.manualFolders.map(f => f.id)], [true, 'cuc', undefined, ['category-missing', 'folder-missing'], ['cuc'], ['f2']]);
+  const r2 = A.refresh().save(restore('c2')); d = load(s);
+  same('복원한 고객사', [r2.ok, find(d, 'c2').category, find(d, 'c2').manualFolderId, r2.notices.map(n => n.kind), find(d, 'c2').deletedAt], [true, 'cuc', undefined, ['category-missing', 'folder-missing'], undefined]);
+  // 폴더 해체: 화면이 고객사의 폴더를 비우고 폴더를 지웁니다.
+  const [s2, C] = two(data), r3 = C.save((x, i) => { x.customers.forEach(c => { if (c.manualFolderId === 'f1') delete c.manualFolderId; }); x.manualFolders = x.manualFolders.filter(f => f.id !== 'f1'); i.f1 = { del: true }; });
+  same('폴더 해체', [r3.ok, r3.notices, load(s2).customers.map(c => c.manualFolderId)], [true, [], Array(4).fill(undefined)]);
+}];
+TESTS[16] = ['주소와 좌표', () => {
+  let [s, A, B] = two();
+  let r = A.save((d, i, c) => { const a = c('c1').addresses[0]; a.address = '새 주소'; delete a.lat; delete a.lng; });
+  let c1 = find(load(s), 'c1'); same('주소만 바뀌고 새 좌표가 없으면 비움', [r.ok, c1.addresses[0].address, c1.addresses[0].lat, c1.lat], [true, '새 주소', undefined, 35.2]);
+  r = B.save((d, i, c) => { const a = c('c1').addresses[0]; a.lat = 33.3; a.lng = 126.5; });
+  c1 = find(load(s), 'c1'); same('이전 주소의 좌표가 뒤늦게 도착하면 저장하지 않음', [r.ok, c1.addresses[0].lat], [true, undefined]);
+  [s, A] = two(); r = A.save((d, i, c) => { Object.assign(c('c1').addresses[0], { address: '새 주소', lat: 36.1, lng: 128.2 }); });
+  c1 = find(load(s), 'c1'); same('주소와 새 좌표를 함께 저장', [r.ok, c1.addresses[0].lat, c1.addresses[0].lng, c1.lat], [true, 36.1, 128.2, 36.1]);
+  [s, A] = two(); A.save((d, i, c) => { c('c1').addresses[0].address = '이전 좌표가 남은 수정'; });
+  same('주소를 바꿨는데 이전 좌표가 그대로 있으면 비움', find(load(s), 'c1').addresses[0].lat, undefined);
+  [s, A] = two(); A.save((d, i, c) => { c('c1').addresses[0].address = '같은 건물'; i.a1 = { geo: '같은 건물' }; });
+  same('다시 구한 좌표가 같은 값이면 유지', find(load(s), 'c1').addresses[0].lat, 37.5);
+  [s, A] = two(); A.save((d, i, c) => { const a = c('c1').addresses[0]; delete a.lat; delete a.lng; a.detail = '3층'; });
+  c1 = find(load(s), 'c1'); same('좌표를 못 구했지만 주소가 그대로면 유지', [c1.addresses[0].detail, c1.addresses[0].lat], ['3층', 37.5]);
+}];
+TESTS[17] = ['병합으로 만들어진 고객사의 영구 삭제', () => {
+  const data = sample(), words = [];
+  data.customers.slice(0, 2).forEach((c, n) => { c.name = '지울이름' + n; c.memo = '지울메모' + n; c.contacts = [{ name: '지울옛담당' + n }]; c.addresses.forEach((a, i) => { a.address = '지울주소' + n + i; a.contactName = '지울담당' + n + i; a.contactPhone = '010-0000-77' + n + i; }); c.logs[0].memo = '지울이력' + n; });
+  const [s, A] = two(data);
+  A.save((d, i, c) => { c('c1').memo = '지울메모수정'; c('c1').addresses[0].contactName = '지울담당수정'; });
+  A.refresh().save((d, i, c) => { c('c1').addresses.pop(); i.b1 = { del: true }; });
+  s.post({ action: 'appendLog', customerId: 'c1', logType: 'call', logDate: '2026-12-24', logMemo: '지울이력추가' });
+  A.refresh().save(merge('c2', 'c1')); A.refresh().save((d, i, c) => { c('c3').memo = '남을메모'; }); A.refresh().save(toTrash('c2')); A.refresh();
+  s.book.sheets.push({ id: 99, title: '데이터', rows: [['지울이름0']], rowCount: 10, colCount: 2, frozen: 0 });
+  const ids = new Set(logRows(s).map(r => r['요청 번호'])), rows = logRows(s).length, r = A.save(purge('c2'), { requestId: 'purge' });
+  const left = ['고객사', '주소', '컨택 이력', '변경 기록'].flatMap(t => s.book.values(t).flat().filter(x => /지울|0000-77/.test(String(x))));
+  check('이름 · 메모 · 주소 · 연락처 · 이력과 변경 기록의 값이 없음', r.ok && left.length === 0, [r, left]);
+  same('두 고객사의 행', ['c1', 'c2'].map(id => { const x = rowOf(s, '고객사', id); return [x['상태'], x['고객사명'], x['병합된 고객사ID'], x['기타']]; }), [['영구 삭제', '', '', ''], ['영구 삭제', '', '', '']]);
+  const after = new Set(logRows(s).map(x => x['요청 번호']));
+  check('요청 번호는 남음', [...ids].every(x => after.has(x)) && after.has('purge') && logRows(s).length > rows, [...after]);
+  check('다른 고객사의 변경 기록은 유지', logRows(s).some(x => x['새 값'] === '남을메모'), '');
+  const d = load(s); same('다른 고객사는 그대로', [d.customers.map(c => c.id), d.trash.length], [['c3', 'c4'], 0]);
+  // 보던 내용이 달라졌으면 묻습니다.
+  const [s2, C, D] = two(); C.save(toTrash('c1')); C.refresh(); D.refresh();
+  s2.post({ action: 'appendLog', customerId: 'c1', logType: 'call', logDate: '2026-12-24' });
+  same('휴지통에 새 이력이 더해졌으면 충돌', reasons(D.save(purge('c1'))), ['different+']);
+  same('휴지통에 없는 고객사는 영구 삭제하지 않음', reasons(send(s2, [{ t: 'cust', k: 'purge', id: 'c2', seen: '' }])), ['not-in-trash-']);
+}];
+TESTS[18] = ['이동 경로', () => {
+  const [s, A] = two(), route = (n, label) => ({ id: 'rh' + n, label: label || '경로' + n, origin: n % 2 ? null : { lat: 37, lng: 127, label: '출발' }, stops: [{ id: 'c1', name: '더미1', lat: 37.5, lng: 127.1 }], savedAt: '2026-12-24T00:00:' + String(n).padStart(2, '0') + '.000Z' });
+  const add = (n, label) => A.refresh().save(d => { const e = route(n, label); d.routeHistory = d.routeHistory.filter(h => h.label !== e.label); d.routeHistory.unshift(e); d.routeHistory = d.routeHistory.slice(0, 10); });
+  for (let n = 1; n <= 11; n++) { const r = add(n); if (!r.ok) check('저장 ' + n, false, r); }
+  let list = load(s).routeHistory;
+  same('최근 10건만', list.map(r => r.id), [11, 10, 9, 8, 7, 6, 5, 4, 3, 2].map(n => 'rh' + n));
+  same('내용이 그대로', canon(list[1]), canon(route(10)));
+  add(12, '경로5'); list = load(s).routeHistory;
+  same('같은 이름을 다시 저장하면 이전 경로 삭제', [list.length, list[0].id, list.some(r => r.id === 'rh5'), rowOf(s, '이동 경로', 'rh5')['상태']], [10, 'rh12', false, '삭제']);
+  const r = A.refresh().save((d, i) => { d.routeHistory = d.routeHistory.filter(h => h.id !== 'rh9'); i.rh9 = { del: true }; });
+  same('경로 삭제', [r.ok, load(s).routeHistory.length], [true, 9]);
+}];
+TESTS[19] = ['변경 기록 보관 기간', () => {
+  const [s] = two(), day = n => new Date(Date.now() - n * 86400000).toISOString();
+  [['old1', 91], ['old2', 91], ['keep1', 89], ['old3', 91], ['keep2', 0]].forEach(([id, n], i) => ['요청 번호', '시각', '항목'].forEach((h, k) => s.book.setCell('변경 기록', i + 1, s.book.values('변경 기록')[0].indexOf(h), [id, day(n), '변경 없음'][k])));
+  const count = s.book.sheet('변경 기록').rowCount, r = send(s, [], { requestId: 'now' });
+  same('91일 된 줄만 삭제', [r.ok, logRows(s).map(x => x['요청 번호']), s.book.sheet('변경 기록').rowCount], [true, ['keep1', 'keep2', 'now'], count - 3]);
+  s.book.sheet('변경 기록').rowCount = 4; [1, 2, 3].forEach(i => s.book.setCell('변경 기록', i, 1, day(95)));
+  const r2 = send(s, [], { requestId: 'full' }); same('빈 행이 없고 모두 지난 줄이어도 저장', [r2.ok, logRows(s).map(x => x['요청 번호'])], [true, ['full']]);
+}];
+TESTS[20] = ['조회 도중의 저장', () => {
+  const run = times => {
+    const [s, A] = two(); let n = 0, reads = 0;
+    // 주소 탭을 읽고 난 뒤에 상대가 고객사와 주소를 함께 저장하는 상황입니다.
+    s.hooks.sheetRead = title => {
+      if (title === '컨택 이력') { reads++; if (n < times) { n++; const h = s.hooks; s.hooks = {}; const r = new Device(s).save((d, i, c) => { c('c1').memo = '도중' + n; c('c1').addresses[0].detail = '도중' + n; }); s.hooks = h; if (!r.ok) throw new Error(js(r)); } }
+    };
+    const r = s.post({ action: 'load' }); return [r, reads];
+  };
+  let [r, reads] = run(1), c = r.ok && find(r.data, 'c1');
+  same('1회 바뀌면 다시 읽어 맞는 자료', [r.ok, c && c.memo, c && c.addresses[0].detail, reads], [true, '도중1', '도중1', 2]);
+  [r, reads] = run(3); same('3회 연속 바뀌면 corrupt-data', [r, reads], [{ ok: false, error: 'corrupt-data' }, 3]);
+  const [s] = two(); s.hooks.sheetRead = t => { if (t === '주소') throw new Error('일시 오류'); };
+  same('읽기 오류가 계속되면 corrupt-data', s.post({ action: 'load' }), { ok: false, error: 'corrupt-data' });
+  s.hooks = {}; const api = s.count.get; s.post({ action: 'load' }); same('조회는 구글 시트 API 를 쓰지 않음', s.count.get, api);
+  s.hooks.apiRead = () => { throw new Error('x'); }; same('구글 시트 API 가 막혀도 조회는 정상', s.post({ action: 'load' }).ok, true);
+}];
+TESTS[21] = ['값이 그대로 보관됨', () => {
+  const data = sample();
+  Object.assign(data.customers[0], { memo: '=1+1', name: '2026-12-24', contacts: [{ name: '옛담당', phone: '010-3333-3333', addressId: 'a1' }], extraNote: { b: [1, 'x', false], a: null }, flag: false, status: '화면 값' });
+  Object.assign(data.customers[1], { memo: '첫째 줄\n둘째 줄\t탭 "따옴표" \\ 역슬래시 😀👨‍👩‍👧', contacts: [], name: '  앞뒤 공백  ' });
+  Object.assign(data.customers[0].addresses[0], { contactPhone: '01044444444', lat: 37.123456789012345, lng: -127.00000000000001, label: 'TRUE', detail: '3월 4일', floor: 3 });
+  data.customers[1].addresses[0] = { id: 'a2', label: '', address: '', detail: '', contactName: '담당만', contactPhone: '0012' };
+  Object.assign(data.customers[0].logs[0], { memo: '+82 1e5', result: '완료' });
+  // 대표 좌표는 좌표가 있는 첫 주소의 좌표입니다.
+  data.customers[0].lat = data.customers[0].addresses[0].lat; data.customers[0].lng = data.customers[0].addresses[0].lng;
+  data.customers[1].lat = 35.2; data.customers[1].lng = 129;
+  const direct = newServer(data), viaApply = newServer({ customers: [] });
+  same('시트에 옮긴 자료의 조회', canon(load(direct)), canon(data));
+  const t = SR.flatten(data), r = send(viaApply, SR.diff(SR.emptyTables(), t, {}).ops);
+  same('요청으로 저장한 자료의 조회', [r.ok, canon(load(viaApply))], [true, canon(data)]);
+  same('좌표는 숫자', typeof load(viaApply).customers[0].addresses[0].lat, 'number');
+  check('시트의 모든 칸은 글자', SR.TABLES.every(x => viaApply.book.values(SR.TABS[x].title).flat().every(v => typeof v === 'string' || v === undefined)), '');
+  const A = new Device(viaApply); same('받은 자료를 그대로 다시 보내면 변경 없음', A.ops(() => {}), []);
+  const r2 = A.save((d, i, c) => { c('c1').memo = ''; c('c1').contacts = []; c('c2').addresses[0].contactPhone = '0013'; });
+  const d = load(viaApply); same('비우기와 정해진 열에 없는 값 수정', [r2.ok, find(d, 'c1').memo, find(d, 'c1').contacts, find(d, 'c1').extraNote, find(d, 'c2').addresses[0].contactPhone], [true, '', [], { b: [1, 'x', false], a: null }, '0013']);
+  const issues = []; SR.flatten({ customers: [{ id: 'x', logs: [{ memo: '번호 없음' }], addresses: [{ id: 'y' }, { id: 'y' }] }], categories: [{ id: 'k', name: 'n', zz: 1 }] }, issues);
+  same('옮길 수 없는 값은 목록으로 알림', issues.map(x => x.kind).sort(), ['duplicate-id', 'missing-id', 'no-column']);
+}];
+TESTS[22] = ['문자발송이 읽는 항목', () => {
+  const data = sample(); data.customers[0].contacts = [{ name: '옛담당', phone: '010-3333-3333', addressId: 'a1' }]; data.trash = [customer(8, { deletedAt: '2026-12-01T00:00:00.000Z' })];
+  const old = new Server(CODE); old.post({ action: 'save', payload: js(data) });
+  const pick = r => ({ ok: r.ok, list: Array.isArray(r.data.customers), customers: r.data.customers.map(c => ({ name: c.name, owner: c.owner, id: c.id, category: c.category, memo: c.memo, addresses: c.addresses.map(a => [a.id, a.label, a.address, a.contactName, a.contactPhone]), contacts: (c.contacts || []).map(x => [x.name, x.phone, x.addressId]) })), trash: r.data.trash.map(t => t.id) });
+  same('이전 방식과 새 방식의 조회가 같음', pick(newServer(data).post({ action: 'load' })), pick(old.post({ action: 'load' })));
+}];
+TESTS[23] = ['소유자', () => {
+  const [s, , B] = two();
+  B.save((d, i, c) => { c('c1').memo = '상대가 수정'; }); same('상대가 수정해도 소유자 유지', [find(load(s), 'c1').memo, find(load(s), 'c1').owner], ['상대가 수정', '태일']);
+  B.refresh().save((d, i, c) => { c('c1').owner = '정열'; }); same('소유자를 직접 바꾸면 변경', find(load(s), 'c1').owner, '정열');
+}];
+TESTS[24] = ['열 순서를 바꾼 시트', () => {
+  const s = newServer(sample(), { shuffle: book => book.sheets.forEach(x => { if (x.title !== '시트1') { x.rows = x.rows.map(r => { const o = r.slice().reverse(); return x.title === '저장 정보' ? o : ['사용자가 더한 열', ...o]; }); if (x.title !== '저장 정보') x.colCount++; } }) });
+  same('조회', canon(load(s)), canon(newServerData()));
+  const A = new Device(s), r = A.save((d, i, c) => { c('c1').memo = '수정'; c('c1').logs.push(log('n1')); merge('c2', 'c3')(d, i); }), d = load(s);
+  same('저장', [r.ok, find(d, 'c1').memo, find(d, 'c1').logs.length, find(d, 'c2').addresses.length], [true, '수정', 2, 4]);
+  A.refresh().save(toTrash('c1')); const p = A.refresh().save(purge('c1')); same('영구 삭제', [p.ok, load(s).trash.length], [true, 0]);
+}];
+function newServerData() { return load(newServer()); }
+TESTS[25] = ['새 방식의 전체 저장 · 이전 중의 여섯 액션', () => {
+  let s = newServer(), snap = s.book.snapshot();
+  same('새 방식에서 전체 저장은 거부', [s.post({ action: 'save', payload: '{"customers":[]}' }), s.book.snapshot() === snap], [{ ok: false, error: 'save-blocked' }, true]);
+  const ops = new Device(s).ops((d, i, c) => { c('c1').memo = 'x'; }); s.call('setStorageMode_', '이전 중'); snap = s.book.snapshot();
+  const r = [send(s, ops), s.post({ action: 'discard', requestId: 'q' }), s.post({ action: 'appendLog', customerId: 'c1', logType: 'call', logDate: '2026-12-24' }), s.post({ action: 'save', payload: '{}' })];
+  same('이전 중에 네 저장 액션은 거부', [r.map(x => [x.ok, x.error, x.outcome || '']), s.book.snapshot() === snap], [[[false, 'save-blocked', 'wait'], [false, 'save-blocked', 'wait'], [false, 'save-blocked', ''], [false, 'save-blocked', '']], true]);
+  same('조회는 corrupt-data · 로그인 확인은 정상', [s.post({ action: 'load' }), s.post({ action: 'ping' }).ok], [{ ok: false, error: 'corrupt-data' }, true]);
+  let thrown = ''; try { s.call('createStorageTabs_'); } catch (e) { thrown = e.message; } check('탭이 있으면 다시 만들지 않음', /이미 있음/.test(thrown) && s.book.snapshot() === snap, thrown);
+  check('새 탭 8개에 경고만 하는 보호', s.book.sheets.filter(x => x.warningOnly).length === 8, '');
+  same('탭 만들기와 저장 형식 변경은 웹 요청으로 부를 수 없음', ['createStorageTabs_', 'setStorageMode_', 'createStorageTabs', 'setStorageMode'].map(a => s.post({ action: a }).error), Array(4).fill('unknown-action'));
+}];
+TESTS[26] = ['저장 형식을 알 수 없음', () => {
+  const cases = {
+    '탭 없음': b => { b.sheets = b.sheets.filter(x => x.title !== '저장 정보'); }, '제목 없음': b => b.setCell('저장 정보', 0, 0, ''), '제목 중복': b => { b.sheet('저장 정보').colCount = 3; b.setCell('저장 정보', 0, 2, '저장 형식'); },
+    '값 없음': b => b.setCell('저장 정보', 1, 0, ''), '모르는 값': b => b.setCell('저장 정보', 1, 0, '새방식'), '전체 버전 없음': b => b.setCell('저장 정보', 1, 1, ''), '행 전체가 없음': b => { b.sheet('저장 정보').rows = []; },
+    '새 탭이 하나만 남음': b => { b.sheets = b.sheets.filter(x => ['시트1', '데이터', '폴더'].includes(x.title)); }
+  };
+  for (const name of Object.keys(cases)) {
+    const s = newServer(); s.book.sheets.push({ id: 99, title: '데이터', rows: [['{"customers":[{"id":"c1","name":"이전"}]}']], rowCount: 10, colCount: 2, frozen: 0 });
+    const ops = new Device(s).ops((d, i, c) => { c('c1').memo = 'x'; }); cases[name](s.book); const snap = s.book.snapshot();
+    const r = [send(s, ops), s.post({ action: 'discard', requestId: 'q' })], o = [s.post({ action: 'appendLog', customerId: 'c1', logType: 'call', logDate: '2026-12-24' }), s.post({ action: 'save', payload: '{}' })];
+    check(name, r.every(x => x.outcome === 'wait' && x.error === 'storage-info') && o.every(x => x.ok === false) && js(s.post({ action: 'load' })) === js({ ok: false, error: 'corrupt-data' }) && s.book.snapshot() === snap && s.post({ action: 'ping' }).ok, [r, o]);
+  }
+}];
+TESTS[27] = ['잠금을 기다리는 동안 저장 형식이 바뀜', () => {
+  for (const [from, name, body] of [['새 방식', 'apply', null], ['새 방식', 'appendLog', { action: 'appendLog', customerId: 'c1', logType: 'call', logDate: '2026-12-24' }], ['새 방식', 'discard', { action: 'discard', requestId: 'q' }], ['이전 방식', 'appendLog', { action: 'appendLog', customerId: 'c1', logType: 'call', logDate: '2026-12-24' }], ['이전 방식', 'save', { action: 'save', payload: '{"customers":[]}' }]]) {
+    const s = newServer(sample(), { mode: from }); s.book.sheets.push({ id: 99, title: '데이터', rows: [['{"customers":[{"id":"c1"}]}']], rowCount: 10, colCount: 2, frozen: 0 });
+    let after; s.hooks.tryLock = () => { s.hooks = {}; s.call('setStorageMode_', '이전 중'); after = s.book.snapshot(); };
+    const r = body ? s.post(body) : send(s, [{ t: 'cust', k: 'set', id: 'c1', set: { memo: ['메모1', 'x'] } }]);
+    check(from + '의 ' + name, r.ok === false && r.error === 'save-blocked' && s.book.snapshot() === after, r);
+  }
+}];
+TESTS[28] = ['주소만 삭제', () => {
+  const [s, A] = two(), r = A.save((d, i, c) => { c('c1').addresses.shift(); i.a1 = { del: true }; }), row = rowOf(s, '주소', 'a1');
+  same('행의 주소와 담당자 정보가 비워짐', [r.ok, Object.keys(row).filter(k => row[k] !== '')], [true, ['주소ID', '고객사ID', '상태']]);
+  const old = logRows(s).filter(x => x['행ID'] === 'a1').map(x => x['이전 값']);
+  check('변경 기록에는 남음', ['더미로 a1', '담당a1', '010-1111-1111'].every(v => old.includes(v)), old);
+  same('이력은 고객사에 남고 대표 좌표는 남은 주소로', [find(load(s), 'c1').logs.length, find(load(s), 'c1').lat, find(load(s), 'c1').addresses.map(a => a.id)], [1, 35.2, ['b1']]);
+}];
+TESTS[29] = ['분류 순서를 다르게 바꿈', () => {
+  const [s, A, B] = two(), order = list => d => { d.categories = list.map(id => d.categories.find(k => k.id === id)); };
+  const r = [A.save(order(['k2', 'k1', 'cuc'])), B.save(order(['cuc', 'k2', 'k1']))];
+  same('충돌 없이 나중 순서', [r.map(x => x.ok), load(s).categories.map(k => k.id)], [[true, true], ['cuc', 'k2', 'k1']]);
+  const [s2, C, D] = two(); C.save((d, i, c) => { c('c1').addresses.reverse(); }); const r2 = D.save((d, i, c) => { c('c1').addresses.push(addr('n1')); });
+  same('주소 순서와 상대의 주소 추가', [r2.ok, find(load(s2), 'c1').addresses.map(a => a.id)], [true, ['b1', 'a1', 'n1']]);
+}];
+TESTS[30] = ['주소에 좌표가 없는 이전 고객사', () => {
+  const make = () => { const data = sample(); data.customers[0].addresses.forEach(a => { delete a.lat; delete a.lng; }); data.customers[0].lat = 36.6; data.customers[0].lng = 127.7; return data; };
+  let [s, A] = two(make()), c = find(load(s), 'c1'); same('원래 좌표로 조회', [c.lat, c.lng, c.addresses[0].lat], [36.6, 127.7, undefined]);
+  A.save((d, i, x) => { x('c1').memo = '메모만 수정'; }); same('메모만 고치면 유지', find(load(s), 'c1').lat, 36.6);
+  A.refresh().save((d, i, x) => { x('c1').addresses[0].address = '새 주소'; }); c = find(load(s), 'c1'); same('주소를 수정하면 버림', [c.lat, c.lng, rowOf(s, '고객사', 'c1')['기타']], [null, null, '']);
+  [s, A] = two(make()); A.save((d, i, x) => { x('c1').addresses.pop(); i.b1 = { del: true }; }); c = find(load(s), 'c1'); same('주소를 삭제하면 버림', [c.lat, c.addresses.length], [null, 1]);
+  [s, A] = two(make()); A.save((d, i, x) => { Object.assign(x('c1').addresses[1], { lat: 35.5, lng: 128.5 }); }); c = find(load(s), 'c1'); same('주소의 좌표를 구하면 그 좌표를 씀', [c.lat, rowOf(s, '고객사', 'c1')['기타']], [35.5, '']);
+}];
+
+const picked = process.argv.slice(2).map(Number), list = Object.keys(TESTS).map(Number).filter(n => !picked.length || picked.includes(n));
+let errors = 0;
+for (const n of list) {
+  const [title, run] = TESTS[n]; current = n; const from = results.length;
+  try { run(); } catch (e) { errors++; console.log('[오류] ' + n + '. ' + title + ' — ' + (e && e.stack || e)); }
+  const mine = results.slice(from), bad = mine.filter(r => !r.ok);
+  console.log((bad.length ? '[실패] ' : '[통과] ') + n + '. ' + title + ' — 확인 ' + mine.length + (bad.length ? ' · 실패 ' + bad.length : ''));
+  bad.forEach(r => console.log('    ✗ ' + r.name + ' — ' + String(r.got).slice(0, 600)));
+}
+const failed = results.filter(r => !r.ok).length;
+console.log('합계 항목 ' + list.length + ' · 확인 ' + results.length + ' · 실패 ' + failed + ' · 오류 ' + errors + ' · 생략 ' + (Object.keys(TESTS).length - list.length));
+process.exitCode = failed || errors ? 1 : 0;

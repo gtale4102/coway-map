@@ -7,7 +7,7 @@
  */
 'use strict';
 const vm = require('vm');
-const { World, SR, SQ, OLD_KEYS, copy } = require('./모의 기기.js');
+const { World, SR, SQ, OLD_KEYS, copy, html } = require('./모의 기기.js');
 const { Screen, scripts } = require('./모의 화면.js');
 
 const results = []; let current = '', screens = [];
@@ -68,6 +68,22 @@ async function chooseExcel(W, s, book) { const el = s.$('reimport-file'); el.fil
 const checkAll = s => s.doc.querySelectorAll('.reimport-check').forEach(x => { x.checked = true; });
 async function applyExcel(W, s, ms) { s.tap('applyReimportChanges()'); await W.run(ms === undefined ? 3000 : ms); }
 const newRow = more => Object.assign({ 고객사명: '', 소유자: '태일', 분류: '분류1', 메모: '', 주소구분: '', 주소: '', 상세주소: '', 담당자명: '', '담당자 전화번호': '', 컨택날짜: '', 컨택유형: '', 컨택메모: '' }, more);
+// 새 화면
+const two = n => String(n).padStart(2, '0');
+const stamp = t => { const d = new Date(t); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+const cards = s => s.$(s.open('failed-sheet') ? 'failed-list' : 'asks-list').querySelectorAll('.record-card');
+const askText = s => s.$('asks-sheet').textContent;
+const itemsOf = card => card.querySelectorAll('.ask-item');
+const choose = (s, card, item, how) => itemsOf(cards(s)[card])[item].querySelector(`[data-choice="${how}"]`).click();
+const picked = s => cards(s).map(c => itemsOf(c).map(x => { const on = x.querySelectorAll('.ask-choice.on'); return on.length ? on.map(o => o.dataset.choice).join() : null; }));
+const askRows = s => cards(s).flatMap(c => itemsOf(c)).map(x => [x.querySelector('.record-name').textContent].concat(x.querySelectorAll('.ask-choice').map(o => o.querySelector('.ask-choice-name').textContent.replace(/^[○●]/, '') + ': ' + o.querySelector('.ask-choice-value').textContent)));
+const buttons = (el, text) => el.querySelectorAll('button').filter(b => b.textContent === text);
+const press = (s, el, text) => { const b = buttons(el, text)[0]; if (!b) throw new Error('누를 것이 없음: ' + text); b.click(); };
+async function saveMemo(W, s, id, v) { await openEdit(W, s, id); s.set('f-memo', v); s.tap('submitForm()'); await W.run(3000); s.run('closeAllSheets()'); await W.run(100); }
+// 5만 자를 넘은 메모는 저장하지 못한 내용으로 옮겨집니다. 저장을 실행한 시각을 돌려줍니다.
+async function tooLong(W, s, id, text) { await openEdit(W, s, id); s.set('f-memo', text || '가'.repeat(50001)); const t = W.clock.t; s.tap('submitForm()'); await W.run(3000); s.run('closeAllSheets()'); await W.run(100); return t; }
+// 잠금 기능이 없는 기기에 닫힌 창의 저장 대기(c1 의 메모)를 남깁니다.
+async function lockless() { const W = new World(sample()), D = W.device(); D.hasLocks = false; const s = screen(D); await W.run(3000); s.net = offline; await saveMemo(W, s, 'c1', '닫힌 창'); s.die(); return { W, D, s }; }
 // 두 자료가 같은지 표로 봅니다. 순서와 빈 값의 차이는 보지 않습니다.
 const sameData = (a, b) => SR.eq(SR.flatten(a), SR.flatten(b));
 
@@ -551,7 +567,7 @@ const tests = {
     order.forEach(([k, off, text], i) => { same('우선순위 ' + text, show(now), [text].concat(now.oldData && k !== 'oldData' ? ['이전 자료로 표시 중'] : [], ['저장 대기 5건']).join(' · ')); now[k] = off; });
     same('저장 대기', show(now), '저장 대기 5건'); now.waiting = 0; now.leftBehind = 0; same('다른 계정', show(now), '다른 계정의 저장 대기 6건'); now.otherAccount = 0; same('알릴 것 없음', show(now), '');
     s.run(`onQueueState(${js(Object.assign({}, zero, { reload: true }))})`); s.tap('tapSaveStatus()'); same('새로고침 필요를 누르면 새로 고침', s.reloads, 1);
-    s.run(`onQueueState(${js(Object.assign({}, zero, { asking: 1, waiting: 1 }))})`); s.tap('tapSaveStatus()'); same('나머지는 누르면 아무 일도 없음', [s.reloads, s.open('auth-screen')], [1, false]); s.run('onQueueState(saveQueue.state())');
+    s.run(`onQueueState(${js(Object.assign({}, zero, { waiting: 1 }))})`); s.tap('tapSaveStatus()'); same('나머지는 누르면 아무 일도 없음', [s.reloads, s.open('auth-screen')], [1, false]); s.run('onQueueState(saveQueue.state())');
     const say = async (name, other, act, part) => { const x = await ready(); x.W.other(other); await act(x.s, x.W); await x.W.run(9000); same(name + ' - 안내 하나', x.s.toasts.filter(t => t.includes(part)).length, 1); };
     const record = id => async (x) => { x.run(`openSheet('daily-sheet', '${id}', '더미', 'a${id.slice(1)}')`); x.run("selectLogType('call')"); x.set('daily-memo', '알림'); x.run('submitDailyLog()'); };
     await say('휴지통 고객사에 이력', trashIt('c1'), record('c1'), '휴지통에 있는 고객사에 컨택 이력을 저장했습니다');
@@ -576,6 +592,248 @@ const tests = {
     const { s } = await ready(); const names = new Set(); s.doc.all().forEach(n => Object.keys(n.attrs).filter(k => /^on/.test(k)).forEach(k => { for (const m of n.attrs[k].matchAll(/(?<![.\w])([a-zA-Z_]\w*)\(/g)) names.add(m[1]); }));
     same('태그가 부르는 함수가 모두 있음', [...names].filter(n => n !== 'if' && s.run(`typeof ${n}`) !== 'function'), []);
     same('뒤로가기 목록의 창이 모두 있음', s.run('SCREEN_LAYERS.map(l => l.id)').filter(id => !s.doc.getElementById(id)), []);
+  },
+  '15. 확인 필요 - 항목마다 선택': async () => {
+    const { W, s } = await ready(); await openEdit(W, s, 'c1');
+    W.other((d, i, c) => { Object.assign(c('c1'), { memo: '상대 메모', category: 'k2', owner: '다른 담당' }); });
+    s.set('f-memo', '내 메모'); s.set('f-category', 'cuc'); s.set('f-owner', '정열'); const at = W.clock.t; s.tap('submitForm()'); await W.run(3000); s.run('closeAllSheets()');
+    s.tap('tapSaveStatus()'); await W.run(100);
+    same('창이 열림', [s.open('asks-sheet'), cards(s).length], [true, 1]);
+    same('두 값이 나란히 보임', askRows(s).sort(), [['고객사 · 메모', '상대방 수정 내용: 상대 메모', '내 수정 내용: 내 메모'], ['고객사 · 분류', '상대방 수정 내용: 분류2', '내 수정 내용: 미분류'], ['고객사 · 소유자', '상대방 수정 내용: 다른 담당', '내 수정 내용: 정열']]);
+    has('고객사명', askText(s), '더미1'); has('저장을 실행한 시각', askText(s), '저장 실행 ' + stamp(at));
+    same('처음에는 선택이 없음', picked(s), [[null, null, null]]);
+    const order = askRows(s).map(r => r[0]);
+    order.forEach((name, i) => choose(s, 0, i, name === '고객사 · 메모' ? 'theirs' : 'mine'));
+    same('선택한 것이 표시됨', picked(s), [order.map(n => n === '고객사 · 메모' ? 'theirs' : 'mine')]);
+    s.tap('confirmAsks()'); same('확인하면 창이 닫힘', [s.open('asks-sheet'), last(s)], [false, '선택한 내용을 반영했습니다']); await W.run(3000);
+    const c = onServer(W, 'c1'); same('선택한 대로 저장', [c.memo, c.category, c.owner, s.state().waiting, s.status()], ['상대 메모', 'cuc', '정열', 0, '']);
+  },
+  '15-1. 확인 필요 - 물음이 둘': async () => {
+    const two = async () => { const x = await ready(); x.W.other(setMemo('c1', '상대1')); x.W.other(setMemo('c2', '상대2')); await saveMemo(x.W, x.s, 'c1', '나1'); await saveMemo(x.W, x.s, 'c2', '나2'); x.s.tap('tapSaveStatus()'); await x.W.run(100); return x; };
+    const memos = W => [onServer(W, 'c1').memo, onServer(W, 'c2').memo];
+    { const { W, s } = await two(); same('물음 둘', cards(s).length, 2); choose(s, 0, 0, 'theirs'); choose(s, 1, 0, 'mine'); s.tap('confirmAsks()'); await W.run(3000);
+      same('한 번에 확인', [memos(W), s.open('asks-sheet'), s.state().waiting], [['상대1', '나2'], false, 0]); }
+    { const { W, s } = await two(); choose(s, 1, 0, 'mine'); s.tap('confirmAsks()'); has('선택하지 않은 항목 안내', last(s), '선택하지 않은 항목이 있습니다'); await W.run(3000);
+      same('선택한 것만 저장', [memos(W), s.open('asks-sheet'), cards(s).length, s.state().asking], [['상대1', '나2'], true, 1, 1]); }
+    { const { W, s } = await two(), n = applies(W).length; s.tap('confirmAsks()'); await W.run(3000);
+      same('선택 없이 확인', [applies(W).length, memos(W), cards(s).length, s.toasts.includes('선택하지 않은 항목이 있습니다'), s.toasts.includes('선택한 내용을 반영했습니다')], [n, ['상대1', '상대2'], 2, true, false]); }
+    { const { W, s } = await two(), n = applies(W).length; choose(s, 0, 0, 'mine'); s.tap("closeSheet('asks-sheet')"); await W.run(3000);
+      same('닫아도 남음', [s.open('asks-sheet'), s.state().asking, applies(W).length], [false, 2, n]); s.tap('tapSaveStatus()'); same('다시 열면 선택이 비어 있음', picked(s), [[null], [null]]); }
+    { // 이어진 저장
+      const { W, s } = await two(); s.run('closeAllSheets()'); await saveMemo(W, s, 'c1', '나1 다시'); s.tap('tapSaveStatus()');
+      same('이어진 저장의 안내', [s.state().asking, cards(s).length, s.$('asks-rest').textContent], [3, 2, '함께 수정한 다른 항목 1건은 선택을 마친 뒤 이어서 처리하며, 다시 확인이 필요할 수 있습니다']); }
+  },
+  '15-2. 확인 필요 - 상대가 다시 수정': async () => {
+    const two = async () => { const x = await ready(); x.W.other(setMemo('c1', '상대1')); x.W.other(setMemo('c2', '상대2')); await saveMemo(x.W, x.s, 'c1', '나1'); await saveMemo(x.W, x.s, 'c2', '나2'); await comeBack(x.W, x.s, 3000); x.s.tap('tapSaveStatus()'); return x; };
+    { const { W, s } = await two(); choose(s, 0, 0, 'mine'); choose(s, 1, 0, 'mine'); W.other(setMemo('c1', '상대1 다시')); const n = s.state().asking; await comeBack(W, s, 3000);
+      same('새 값이 보이고 그 묶음의 선택만 비워짐', [s.state().asking, askRows(s)[0][1], picked(s)], [n, '상대방 수정 내용: 상대1 다시', [[null], ['mine']]]);
+      has('바뀌었다고 표시', cards(s)[0].textContent, '상대방이 다시 수정했습니다'); check('다른 묶음에는 표시하지 않음', !cards(s)[1].textContent.includes('다시 수정했습니다'));
+      s.tap('confirmAsks()'); await W.run(3000); same('선택이 남은 것만 저장', [onServer(W, 'c1').memo, onServer(W, 'c2').memo], ['상대1 다시', '나2']); }
+    { // 새 자료를 받아 물음이 바뀐 직후, 창을 다시 그리기 전에 확인을 누름
+      const { W, s } = await two(); choose(s, 0, 0, 'mine'); W.other(setMemo('c1', '상대1 다시')); let pressed = 0;
+      s.at = (kind, key, text) => { if (kind === 'write' && !pressed && key.includes('list_') && text.includes('상대1 다시')) { pressed++; s.tap('confirmAsks()'); } };
+      await comeBack(W, s, 3000); s.at = () => {};
+      same('묻지 않고 덮지 않음', [pressed, onServer(W, 'c1').memo, s.open('asks-sheet'), askRows(s)[0][1], picked(s)[0]], [1, '상대1 다시', true, '상대방 수정 내용: 상대1 다시', [null]]);
+      check('다시 선택하라고 안내', s.toasts.some(t => t.includes('변경된 내용을 확인한 뒤 다시 선택해주세요')), s.toasts); }
+    { // 상대가 고치지 않았어도 조회하면 rev 가 바뀌는 물음
+      const { W, s } = await ready(); s.net = a => a === 'load' ? 'offline' : null; await openEdit(W, s, 'c1'); W.other(trashIt('c1')); s.set('f-memo', '내 메모'); s.tap('submitForm()'); await W.run(3000); s.run('closeAllSheets()'); s.tap('tapSaveStatus()'); choose(s, 0, 0, 'mine'); s.net = null; await comeBack(W, s, 40000);
+      same('선택을 비우되 상대가 수정했다고 하지 않음', [picked(s), askText(s).includes('다시 수정했습니다'), askText(s).includes('서버의 자료를 새로 조회했습니다')], [[[null]], false, true]);
+      choose(s, 0, 0, 'mine'); s.tap('confirmAsks()'); await W.run(3000); same('다시 선택하면 저장', [isLive(W, 'c1'), onServer(W, 'c1').memo], [true, '내 메모']); }
+    { // 서버에서만 바뀐 때에는 서버가 다시 어긋남을 알림
+      const { W, s } = await two(); choose(s, 0, 0, 'mine'); W.other(setMemo('c1', '상대1 다시')); s.tap('confirmAsks()'); await W.run(3000);
+      same('상대의 새 값을 덮지 않고 다시 물음', [onServer(W, 'c1').memo, s.state().asking, askRows(s)[0][1], picked(s)[0]], ['상대1 다시', 2, '상대방 수정 내용: 상대1 다시', [null]]); }
+  },
+  '15-3. 확인 필요 - 휴지통으로 이동한 고객사': async () => {
+    const make = async () => { const x = await ready(); await openEdit(x.W, x.s, 'c1'); x.W.other(trashIt('c1')); x.s.set('f-memo', '내 메모'); setAddr(x.s, 0, 'contact-phone', '010-3333-3333'); x.s.tap('submitForm()'); await x.W.run(3000); x.s.run('closeAllSheets()'); await comeBack(x.W, x.s, 3000); x.s.tap('tapSaveStatus()'); await x.W.run(100); return x; };
+    for (const how of ['theirs', 'mine']) {
+      const { W, s } = await make(), before = onServer(W, 'c1'); let seen = '', n = 0;
+      has(how + ' - 설명', askText(s), '상대방이 휴지통으로 이동한 고객사입니다.'); has(how + ' - 삭제된다는 안내', askText(s), '「저장하지 않음」을 선택하면 입력한 내용이 삭제됩니다.');
+      while (s.state().asking && n++ < 4) { if (!s.open('asks-sheet')) s.tap('tapSaveStatus()'); seen += askText(s); cards(s).forEach((c, i) => choose(s, i, 0, how)); s.tap('confirmAsks()'); await W.run(3000); }
+      const c = onServer(W, 'c1');
+      check(how + ' - 입력한 내용이 선택 전에 보임', seen.includes('메모: 내 메모') && (how === 'mine' || seen.includes('010-3333-3333')), seen);
+      if (how === 'theirs') same('저장하지 않음', [isLive(W, 'c1'), c, s.state().waiting, s.state().failed], [false, before, 0, 0]);
+      else same('복원하고 저장', [isLive(W, 'c1'), c.memo, c.addresses[0].contactPhone, s.state().waiting], [true, '내 메모', '010-3333-3333', 0]);
+    }
+  },
+  '15-3-1. 확인 필요 - 휴지통 고객사의 주소 삭제 · 병합 · 분리': async () => {
+    const cases = [
+      ['주소 삭제', 'c1', async (s, W) => { await openEdit(W, s, 'c1'); rowOf(s, 1).querySelector('.remove-btn').click(); W.other(trashIt('c1')); s.tap('submitForm()'); }, ['삭제하려는 내용', '더미로 b1', '010-1111-1111'], d => [ids(d.customers).includes('c1'), ids((d.customers.find(c => c.id === 'c1') || { addresses: [] }).addresses)], [true, ['a1']]],
+      ['병합', 'c2', async (s, W) => { pick(s, 'c1', 'c2'); s.run('openMergeConfirm()'); W.other(trashIt('c2')); s.run('confirmMergeCustomers()'); }, ['합쳐질 고객사: 더미1'], d => [ids(d.customers).includes('c2'), ids(d.trash).includes('c2'), ids(d.customers.find(c => c.id === 'c1').addresses)], [false, false, ['a1', 'b1', 'a2', 'b2']]],
+      ['주소 분리', 'c1', async (s, W) => { W.other(trashIt('c1')); s.run("splitAddress('c1', 'b1')"); }, ['추가하려는 내용', '고객사명: 더미1'], d => byName(d, '더미1').map(c => ids(c.addresses)).sort(), [['a1'], ['b1']]]
+    ];
+    for (const [name, id, act, parts, see, want] of cases) for (const how of ['theirs', 'mine']) {
+      const { W, s } = await ready(); await act(s, W); await W.run(3000); s.run('closeAllSheets()'); const before = W.load();
+      s.tap('tapSaveStatus()'); parts.forEach(p => has(name + ' - 실행한 내용', askText(s), p)); check(name + ' - 빈 값으로만 보이지 않음', !/(주소|병합|합쳐질 고객사|담당자 연락처): \(값 없음\)/.test(askText(s)), askText(s));
+      for (let n = 0; s.state().asking && n < 4; n++) { if (!s.open('asks-sheet')) s.tap('tapSaveStatus()'); cards(s).forEach((c, i) => c.querySelectorAll('.ask-item').forEach((x, k) => choose(s, i, k, how))); s.tap('confirmAsks()'); await W.run(4000); }
+      const d = W.load();
+      if (how === 'theirs') check(name + ' - 저장하지 않음', sameData(d, before) && !s.state().waiting && d.trash.some(c => c.id === id), [d, s.state()]);
+      else same(name + ' - 복원하고 저장', [see(d), s.state().waiting], [want, 0]);
+    }
+  },
+  '15-4. 확인 필요 - 삭제 · 병합 · 영구 삭제': async () => {
+    const cases = [
+      ['주소', async (s, W) => { await openEdit(W, s, 'c1'); rowOf(s, 1).querySelector('.remove-btn').click(); W.other((d, i, c) => { Object.assign(c('c1').addresses[1], { detail: '상대 9층', contactPhone: '010-4444-4444' }); }); s.tap('submitForm()'); }, ['더미1', '삭제하려는 주소를 상대방이 수정했습니다.', '상세주소: 상대 9층', '담당자 연락처: 010-4444-4444', '삭제하지 않음'], d => ids(d.customers.find(c => c.id === 'c1').addresses).includes('b1')],
+      ['분류', async (s, W) => { s.run("openSheet('category-sheet')"); s.run('removeCategory(1)'); W.other(d => { d.categories.find(k => k.id === 'k2').name = '상대 분류'; }); s.tap('saveCategories()'); }, ['삭제하려는 분류를 상대방이 수정했습니다.', '상대 분류'], d => d.categories.some(k => k.id === 'k2')],
+      ['폴더', async (s, W) => { W.other(d => { d.manualFolders.find(f => f.id === 'f2').name = '상대 폴더'; }); s.run("dissolveManualFolder('f2')"); s.tap('genericConfirmOk()'); }, ['삭제하려는 폴더를 상대방이 수정했습니다.', '상대 폴더'], d => d.manualFolders.some(f => f.id === 'f2')],
+      ['병합', async (s, W) => { const k = s.run("newId('c')"); pick(s, 'c1', 'c2'); s.run('openMergeConfirm()'); W.other((d, i, c) => { d.categories.push({ id: k, name: '상대의 새 분류', color: '#333333' }); Object.assign(c('c2'), { memo: '상대 메모', category: k }); }); s.net = a => a === 'load' ? 'offline' : null; s.run('confirmMergeCustomers()'); s.newId = k; }, ['병합하려는 고객사를 상대방이 수정했습니다.', '메모: 상대 메모', '분류: (이름을 확인할 수 없음)', '합쳐질 고객사: 더미1'], d => d.customers.some(c => c.id === 'c2')]
+    ];
+    for (const [name, act, parts, kept] of cases) for (const how of ['theirs', 'mine']) {
+      const { W, s } = await ready(); await act(s, W); await W.run(3000); s.run('closeAllSheets()'); s.tap('tapSaveStatus()'); await W.run(100);
+      parts.forEach(p => has(name + ' - 표시', askText(s), p)); check(name + ' - 번호가 보이지 않음', !s.newId || !askText(s).includes(s.newId), askText(s));
+      if (s.newId) { s.net = null; await comeBack(W, s, 40000); check(name + ' - 조회만으로 다시 수정했다고 하지 않음', !askText(s).includes('다시 수정했습니다'), askText(s)); s.back(); await W.run(3000); s.tap('tapSaveStatus()'); has(name + ' - 조회한 뒤 다시 열면 이름이 보임', askText(s), '분류: 상대의 새 분류'); }
+      choose(s, 0, 0, how); s.tap('confirmAsks()'); await W.run(4000);
+      same(name + ' - ' + how, [kept(W.load()), s.state().waiting, s.open('asks-sheet')], [how === 'theirs', 0, false]);
+    }
+    for (const how of ['theirs', 'mine']) {
+      const { W, s } = await ready(); s.run("openSheet('trash-sheet')"); W.other((d, i, c) => { const x = c('c8'); d.trash = []; delete x.deletedAt; d.customers.push(x); }); W.other(setMemo('c8', '상대 메모')); W.other(trashIt('c8'));
+      s.net = a => a === 'load' ? 'offline' : null; s.run("permanentlyDeleteFromTrash('c8')"); await W.run(3000); s.run('closeAllSheets()'); s.tap('tapSaveStatus()');
+      const n = applies(W).length; choose(s, 0, 0, how); s.tap('confirmAsks()'); await W.run(500);
+      same('영구 삭제 - 조회 전에는 선택할 수 없음', [askText(s).includes('서버의 자료를 조회한 뒤 선택할 수 있습니다'), picked(s), applies(W).length, last(s)], [true, [[null]], n, '서버의 자료를 조회한 뒤 선택할 수 있습니다']);
+      s.net = null; s.emit('online'); await comeBack(W, s, 40000);
+      ['영구 삭제하려는 고객사의 내용이 변경되었습니다.', '고객사명: 더미8', '메모: 상대 메모', '더미로 a8', '더미로 b8', '담당자: 담당a8', '연락처: 010-1111-1111', '2026-12-01 전화 · 이력l8', '이력m8', '영구 삭제한 고객사는 복원할 수 없습니다.'].forEach(p => has('영구 삭제 - 조회 뒤 표시', askText(s), p));
+      check('영구 삭제 - 상대가 다시 수정했다고 하지 않음', !askText(s).includes('다시 수정했습니다'), askText(s));
+      choose(s, 0, 0, how); s.tap('confirmAsks()'); await W.run(4000);
+      same('영구 삭제 - ' + how, [inTrash(W, 'c8'), s.state().waiting], [how === 'theirs', 0]);
+    }
+  },
+  '15-5. 확인 필요 - 이미 저장된 내용': async () => {
+    const { W, s } = await ready(); let n = 0; s.net = a => a === 'apply' && !n++ ? 'late' : null;
+    await openEdit(W, s, 'c1'); s.set('f-memo', 'A'); s.tap('submitForm()'); await W.run(100); W.other(setMemo('c1', '상대')); await W.run(60000); s.run('closeAllSheets()');
+    W.other(setMemo('c1', '메모1')); W.deliver(); same('늦게 도착한 요청이 저장됨', onServer(W, 'c1').memo, 'A');
+    s.tap('tapSaveStatus()'); choose(s, 0, 0, 'theirs'); s.tap('confirmAsks()'); await W.run(9000);
+    same('문구', [s.toasts.includes('저장하지 않기로 선택했으나 내 수정 내용이 이미 저장되어 있었습니다'), s.state().waiting], [true, 0]);
+  },
+  '16. 상태 표시 누르기': async () => {
+    const opened = s => ['asks-sheet', 'failed-sheet', 'auth-screen'].filter(id => s.open(id));
+    const ask = async (more) => { const x = await ready(); x.W.other(setMemo('c1', '상대')); await saveMemo(x.W, x.s, 'c1', '나'); return x; };
+    { const { W, D, s } = await ask(); s.die(); const n = screen(D, { net: offline }); await W.run(3000); has('이전 자료로 표시 중이 앞에 있음', n.status(), '이전 자료로 표시 중'); n.tap('tapSaveStatus()'); same('이전 자료 · 확인 필요', opened(n), ['asks-sheet']); }
+    { const { W, s } = await ask(); await tooLong(W, s, 'c2'); same('둘 다 있음', [s.state().asking, s.state().failed], [1, 1]); s.tap('tapSaveStatus()'); same('확인 필요 · 저장하지 못한 내용', opened(s), ['asks-sheet']); }
+    { const { W, s } = await ready(); await tooLong(W, s, 'c2'); s.tap('tapSaveStatus()'); same('저장하지 못한 내용만', opened(s), ['failed-sheet']); }
+    { const { W, s } = await ready(); s.net = offline; await saveMemo(W, s, 'c1', '대기'); has('저장 대기만 있음', s.status(), '저장 대기 1건'); s.tap('tapSaveStatus()'); same('저장 대기만', opened(s), []); }
+    { const { W, s } = await ask(); s.login = null; await W.run(3600 * 1000); s.emit('online'); await comeBack(W, s, 60000); has('로그인 필요가 앞에 있음', s.status(), '로그인 필요'); s.tap('tapSaveStatus()'); await W.run(500); same('로그인 필요 · 확인 필요', opened(s), ['auth-screen']); }
+    { const { W, D, s } = await ready(); D.full = k => k.includes('failed_'); s.net = a => a === 'apply' ? { reply: { ok: false, outcome: 'reject', error: 'invalid-content' } } : null; await saveMemo(W, s, 'c1', '거부'); await saveMemo(W, s, 'c1', '이어진 수정');
+      same('이어진 저장만 있음', [s.state().asking, s.run('saveQueue.asks().length')], [1, 0]); s.tap('tapSaveStatus()'); same('물음이 없으면 열지 않음', opened(s), []); }
+  },
+  '17. 저장하지 못한 내용 창': async () => {
+    const { W, D, s } = await ready(), long = '가'.repeat(50000) + '끝'; const F = SQ.PREFIX + 'failed_';
+    await openEdit(W, s, 'c1'); W.other(dropAddr('c1', 'a1')); setAddr(s, 0, 'detail', '9층'); const at1 = W.clock.t; s.tap('submitForm()'); await W.run(3000); s.run('closeAllSheets()'); await W.run(60000);
+    const at2 = await tooLong(W, s, 'c2', long); s.die();
+    const one = JSON.parse(D.map.get(D.keys('failed_')[0]));
+    D.map.set(F + 'other', js(Object.assign({}, one, { id: 'other', account: 'user2@example.com', savedAt: at1 - 60000, at: at1 - 60000 })));
+    D.map.set(F + 'broken', '{"form":1,"깨진 기록"'); D.map.set(SQ.PREFIX + 'list_w_old', '{"form":1,"q":[{"id":"깨진 목록"');
+    const n = screen(D); await W.run(20000); n.tap('tapSaveStatus()');
+    const t = cards(n).map(c => c.textContent); same('건수', [n.open('failed-sheet'), t.length, n.state().failed], [true, 5, 5]);
+    has('최근 것부터 - 깨진 목록', t[0], '깨진 목록'); has('깨진 목록의 사유', t[0], '사유: 기기에 기록된 내용을 읽을 수 없음');
+    ['더미2', stamp(at2), '사유: 한 칸에 저장할 수 있는 글자 수(5만 자)를 넘음', '고객사 · 메모: ' + '가'.repeat(200) + '… (전체 50001자)'].forEach(p => has('긴 메모', t[1], p)); check('긴 값을 모두 표시하지 않음', t[1].length < 600, t[1].length);
+    ['더미1', stamp(at1), '사유: 상대방이 삭제한 항목', '주소 · 상세주소: 9층'].forEach(p => has('삭제된 주소의 수정', t[2], p)); check('지금 계정은 표시하지 않음', !t[2].includes('user1@example.com'));
+    has('다른 계정의 기록', t[3], '입력 계정 user2@example.com');
+    has('깨진 기록', t[4], '{"form":1,"깨진 기록"'); check('시각이 0 이면 표시하지 않음', !/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(t[4]), t[4]);
+    n.clipboard = 'ok'; press(n, cards(n)[1], '내용 복사'); await W.run(100); check('복사는 전체', n.copied.includes('더미2') && n.copied.includes('고객사 · 메모: ' + long), n.copied && n.copied.length); same('복사 안내', last(n), '내용을 복사했습니다');
+    press(n, cards(n)[0], '내용 복사'); await W.run(100); same('읽을 수 없는 기록의 복사', n.copied, '{"form":1,"q":[{"id":"깨진 목록"');
+    n.run("closeAllSheets(); openSheet('settings-sheet')"); same('설정의 건수', n.$('failed-count-desc').textContent, '삭제 전까지 이 기기에 보관 · 5건');
+    n.tap("openSheet('failed-sheet')", 'settings-sheet'); same('설정에서 엶', [n.open('failed-sheet'), cards(n).length], [true, 5]);
+  },
+  '17-1. 저장하지 못한 내용의 삭제와 복사': async () => {
+    const { W, s } = await ready(); await tooLong(W, s, 'c1'); await tooLong(W, s, 'c2'); s.tap('tapSaveStatus()'); same('두 건', cards(s).length, 2); const first = cards(s)[0].textContent;
+    press(s, cards(s)[1], '삭제'); same('확인받음', [s.open('generic-confirm-popup'), s.$('generic-confirm-message').textContent.includes('되돌릴 수 없습니다')], [true, true]);
+    s.tap('genericConfirmCancel()'); same('취소하면 남음', [cards(s).length, s.state().failed], [2, 2]);
+    press(s, cards(s)[1], '삭제'); s.tap('genericConfirmOk()'); same('그 건만 없어짐', [cards(s).map(c => c.textContent), s.state().failed, last(s)], [[first], 1, '삭제되었습니다']);
+    press(s, cards(s)[0], '내용 복사'); await W.run(100); check('복사 기능이 전혀 없으면 실패를 알림', last(s).includes('복사하지 못했습니다') && s.copied === null, [last(s), s.copied]);
+    s.execCopy = true; press(s, cards(s)[0], '내용 복사'); await W.run(100); same('이전 방식으로 복사', [last(s), s.copied.includes('더미2'), s.doc.querySelectorAll('.copy-area').length], ['내용을 복사했습니다', true, 0]);
+    s.copied = null; s.clipboard = 'fail'; press(s, cards(s)[0], '내용 복사'); await W.run(100); check('실패하면 이전 방식', s.copied && s.copied.includes('더미2'), s.copied);
+    s.copied = null; s.execCopy = false; press(s, cards(s)[0], '내용 복사'); await W.run(100); check('둘 다 실패하면 알림', last(s).includes('복사하지 못했습니다'), last(s));
+    s.run('saveQueue.removeFailed = () => false'); press(s, cards(s)[0], '삭제'); s.tap('genericConfirmOk()'); same('삭제하지 못하면 알림', [last(s), cards(s).length], ['삭제하지 못했습니다', 1]);
+    const e = await ready(); e.s.run("openSheet('failed-sheet')"); has('없을 때', e.s.$('failed-list').textContent, '저장하지 못한 내용이 없습니다');
+  },
+  '17-2. 저장하지 못한 내용과 건너뛴 항목': async () => {
+    const make = async mixed => { const x = await ready(), file = exported(x.s); x.W.other(trashIt('c2')); x.W.other(purgeIt('c2')); await comeBack(x.W, x.s, 3000); if (mixed) await tooLong(x.W, x.s, 'c1'); await importFile(x.W, x.s, file); return x; };
+    { const { W, s } = await make(false); check('건너뛴 항목 창', skippedRows(s) !== null); s.back(); await W.run(3000); same('뒤로가기로 닫으면 남고 다시 뜨지 않음', [skippedRows(s), s.state().failed], [null, 1]);
+      s.tap('tapSaveStatus()'); same('목록에 나오지 않음', [s.open('failed-sheet'), cards(s).length, s.$('failed-skipped-text').textContent, s.$('failed-skipped').style.display], [true, 0, '가져오기에서 건너뛴 항목 1건', 'flex']);
+      s.tap('openSkippedFromFailed()'); same('보기로 열림', [s.open('failed-sheet'), skippedRows(s)], [false, ['더미2 | 고객사 | 영구 삭제됨']]);
+      s.tap('confirmSkippedItems()'); await W.run(1000); same('확인하면 없어짐', [s.state().failed, skippedRows(s)], [0, null]); }
+    { const { W, s } = await make(true); s.back(); await W.run(1000); s.tap('tapSaveStatus()'); same('섞여 있음', [cards(s).length, s.state().failed], [1, 2]);
+      press(s, cards(s)[0], '삭제'); s.tap('genericConfirmOk()'); same('삭제해도 건너뛴 항목은 남음', [cards(s).length, s.state().failed, s.$('failed-skipped').style.display], [0, 1, 'flex']); }
+    { const { W, s } = await make(true); s.tap('confirmSkippedItems()'); await W.run(1000); s.tap('tapSaveStatus()'); same('건너뛴 항목을 확인해도 저장하지 못한 내용은 남음', [cards(s).length, s.state().failed, s.$('failed-skipped').style.display], [1, 1, 'none']); }
+  },
+  '18. 저장 대기 내용 내려받기': async () => {
+    const long = '나'.repeat(50000) + '끝', { W, D, s } = await lockless(); const old = '{"form":1,"q":[{"id":"깨진 목록"';
+    D.map.set(SQ.PREFIX + 'list_w_old', old); D.map.set(SQ.PREFIX + 'failed_broken', '{"깨진 기록"');
+    const n = screen(D); await W.run(3000); n.tap('answerOtherWindow(true)'); await W.run(20000); n.net = offline;
+    await openEdit(W, n, 'c2'); n.set('f-memo', '첫 줄\n둘째 줄'); const at = W.clock.t; n.tap('submitForm()'); await W.run(1000); n.run('closeAllSheets()'); await tooLong(W, n, 'c3', long);
+    const before = [n.state(), D.map.size]; n.run("openSheet('settings-sheet')"); n.tap('downloadWaiting()', 'settings-sheet');
+    has('고객 정보 안내', n.$('generic-confirm-message').textContent, '고객 정보가 들어 있습니다'); n.tap('genericConfirmCancel()'); same('취소하면 파일 없음', n.download === undefined, true);
+    n.tap('downloadWaiting()', 'failed-sheet'); const now = W.clock.t; n.tap('genericConfirmOk()'); const text = n.download.text;
+    same('맨 앞이 BOM 이고 이름이 맞음', [text.charCodeAt(0), n.savedAs], [0xFEFF, '저장대기내용_' + stamp(now).replace(' ', '_').replace(':', '') + '.txt']);
+    ['저장 대기 2건 · 저장하지 못한 내용 2건 · 읽을 수 없는 기록 1건', '내려받은 시각: ' + stamp(now), '시각: ' + stamp(at), '계정: user1@example.com', '고객사: 더미1', '고객사: 더미2', '수정 전: 메모2', '첫 줄\r\n둘째 줄', '입력한 내용: 닫힌 창', '입력한 내용: ' + long, '사유: 한 칸에 저장할 수 있는 글자 수(5만 자)를 넘음', old, '{"깨진 기록"'].forEach(p => check('파일에 있음 - ' + p.slice(0, 40), text.includes(p), text.slice(0, 900)));
+    check('순서', text.indexOf('==== 저장 대기') < text.indexOf('==== 저장하지 못한 내용') && text.indexOf('==== 저장하지 못한 내용') < text.indexOf('==== 읽을 수 없는 기록'));
+    check('줄 끝이 한 가지', !/[^\r]\n/.test(text)); await W.run(100); same('건수가 그대로', [n.state().waiting, n.state().failed, n.state().leftBehind, D.map.size], [before[0].waiting, before[0].failed, before[0].leftBehind, before[1]]);
+    const e = await ready(); e.s.tap('downloadWaiting()', 'settings-sheet'); same('비었으면 안내만', [last(e.s), e.s.open('generic-confirm-popup'), e.s.download === undefined], ['내려받을 내용이 없습니다', false, true]);
+  },
+  '19. 휴지통 더 보기': async () => {
+    const d = sample(); d.trash = Array.from({ length: 450 }, (_, i) => ({ id: 't' + i, name: '지운' + i, category: 'k1', memo: '', owner: '태일', addresses: [], logs: [], deletedAt: new Date(Date.parse('2026-12-20T00:00:00Z') - i * 60000).toISOString() }));
+    const { W, s } = await ready(d), rows = () => s.doc.querySelectorAll('#trash-body .contact-row').length, more = () => buttons(s.$('trash-body'), '더 보기').length;
+    s.run("openSheet('trash-sheet')"); same('처음', [rows(), more()], [200, 1]); has('안내', s.$('trash-body').textContent, '전체 450건 가운데 최근 200건을 표시합니다');
+    press(s, s.$('trash-body'), '더 보기'); same('한 번', [rows(), more()], [400, 1]);
+    s.tap("restoreFromTrash('t300')"); await W.run(4000); same('복원', [isLive(W, 't300'), rows(), more()], [true, 400, 1]);
+    s.tap("permanentlyDeleteFromTrash('t301')"); await W.run(4000); same('영구 삭제', [W.load().trash.length, inTrash(W, 't301'), rows()], [448, false, 400]);
+    press(s, s.$('trash-body'), '더 보기'); same('두 번', [rows(), more()], [448, 0]);
+    s.run("closeAllSheets(); openSheet('trash-sheet')"); same('다시 엶', rows(), 200);
+    const e = await ready(d); e.s.run("openSheet('trash-sheet')"); press(e.s, e.s.$('trash-body'), '더 보기'); press(e.s, e.s.$('trash-body'), '더 보기'); same('450건 모두', [e.s.doc.querySelectorAll('#trash-body .contact-row').length, buttons(e.s.$('trash-body'), '더 보기').length], [450, 0]);
+  },
+  '20. 소유자 선택 칸': async () => {
+    const make = async owner => { const d = sample(); d.customers[0].owner = owner; const x = await ready(d, { user: '정열' }); await openEdit(x.W, x.s, 'c1'); return x; };
+    const options = s => s.$('f-owner').options.map(o => [o.value, o.textContent]), sent = W => js(applies(W).map(r => r.changes)).includes('owner'), two = [['태일', '김태일'], ['정열', '정열']];
+    { const { W, s } = await make('태일'); same('선택지', [options(s), s.$('f-owner').value, s.$('f-owner-group').style.display], [two, '태일', 'block']); has('안내', s.$('f-owner-group').textContent, '소유자를 변경하면 문자발송의 발송 대상도 변경됩니다');
+      s.set('f-owner', '정열'); s.tap('submitForm()'); await W.run(3000); same('바꿔 저장', [onServer(W, 'c1').owner, last(s)], ['정열', '수정되었습니다']); }
+    { const { W, s } = await make('태일'); s.set('f-memo', '메모만'); same('바꾸지 않은 소유자는 저장할 내용에 넣지 않음', s.run('Object.keys(readForm(formState).changes)').join(), 'memo'); s.tap('submitForm()'); await W.run(3000); same('메모만 저장', [onServer(W, 'c1').memo, onServer(W, 'c1').owner, sent(W)], ['메모만', '태일', false]); }
+    for (const [owner, name] of [['', '지정 없음'], [undefined, '지정 없음'], ['다른 담당', '다른 담당']]) { const { W, s } = await make(owner), before = onServer(W, 'c1').owner; same('다른 소유자의 선택지', [options(s), s.$('f-owner').value], [two.concat([[owner || '', name]]), owner || '']);
+      s.set('f-memo', '메모만'); s.tap('submitForm()'); await W.run(3000); same('원래 값 유지', [onServer(W, 'c1').memo, onServer(W, 'c1').owner, sent(W)], ['메모만', before, false]); }
+    { const { W, s } = await make('태일'); W.other((d, i, c) => { c('c1').owner = '정열'; }); s.set('f-memo', '메모만'); s.tap('submitForm()'); await W.run(3000); same('상대의 소유자 유지', [onServer(W, 'c1').memo, onServer(W, 'c1').owner, s.state().waiting], ['메모만', '정열', 0]); }
+    { const { W, s } = await make('태일'); W.other((d, i, c) => { c('c1').owner = '다른 담당'; }); s.set('f-owner', '정열'); s.tap('submitForm()'); await W.run(3000); same('둘이 다르게 바꾸면 확인 필요', [onServer(W, 'c1').owner, s.state().asking], ['다른 담당', 1]); }
+    { const { W, s } = await make('태일'); s.run('closeAllSheets()'); addForm(s, '새고객', '더미로 새길'); same('추가 창에는 보이지 않음', s.$('f-owner-group').style.display, 'none'); s.tap('submitForm()'); await W.run(3000); same('등록한 사람이 소유자', byName(W.load(), '새고객').map(c => c.owner), ['정열']); }
+  },
+  '21. 다른 창 사용 여부 확인': async () => {
+    const P = 'other-window-popup', loads = (W, s) => W.count('load', s);
+    const make = async pin => { const x = await lockless(); x.W.other(setMemo('c2', '상대 메모')); if (pin) { x.D.map.set('coway_pin_v1', '123456'); x.D.map.set('coway_pin_on_v1', '1'); } const n = screen(x.D); await x.W.run(3000); return { W: x.W, D: x.D, s: n }; };
+    const after = (W, s) => [onServer(W, 'c1').memo, s.state().leftBehind, s.customer('c2').memo, s.open(P)];
+    { const { W, s } = await make(); same('지도보다 먼저 표시', [s.open(P), s.open('other-window-backdrop'), s.run('!!map'), loads(W, s)], [true, true, false, 0]); has('건수', s.$(P).textContent, '이 기기에 저장 대기 1건이 남아 있습니다.');
+      const [yes, no] = ['예', '아니요'].map(t => buttons(s.$(P), t)[0]); same('두 단추가 같은 모양', [yes.className, yes.attrs.style], [no.className, no.attrs.style]);
+      no.click(); await W.run(20000); same('아니요', after(W, s), ['닫힌 창', 0, '상대 메모', false]); }
+    { const { W, s } = await make(); buttons(s.$(P), '예')[0].click(); await W.run(20000); same('예', after(W, s), ['메모1', 1, '상대 메모', false]); has('건수가 남음', s.status(), '저장 대기 1건'); check('안내', s.toasts.some(t => t.includes('다른 창을 닫은 뒤 앱을 다시 실행하면')), s.toasts); }
+    { const { W, s } = await make(); same('뒤로가기로 닫힘', [s.back(), s.open(P)], [true, false]); await W.run(20000); same('뒤로가기는 예와 같음', after(W, s), ['메모1', 1, '상대 메모', false]); }
+    { const { W, s } = await make(); await W.run(20000); same('답하기 전', [s.open(P), loads(W, s), s.run('!!map')], [true, 0, true]); s.tap('answerOtherWindow(false)'); await W.run(5000); same('20초 뒤에 답함', after(W, s), ['닫힌 창', 0, '상대 메모', false]); check('조회됨', loads(W, s) > 0 && s.pins.size > 0); }
+    { const { W, s } = await make(true); same('PIN 잠금', [s.open('lock-screen'), s.open(P)], [true, true]); s.back(); s.back(); await W.run(1000); same('잠금 화면의 뒤로가기로 답하지 않음', [s.open(P), s.open('lock-screen'), loads(W, s)], [true, true, 0]);
+      '123456'.split('').concat('ok').forEach(k => s.tap(`pinInput('${k}')`)); same('잠금을 풀면 보임', [s.open('lock-screen'), s.open(P)], [false, true]); s.tap('answerOtherWindow(false)'); await W.run(5000); same('잠금을 푼 뒤 답함', after(W, s), ['닫힌 창', 0, '상대 메모', false]); }
+    const { s } = await make(), z = name => Number(s.$(name).style.zIndex || new RegExp('#' + name + ' \\{[^}]*?z-index:\\s*(\\d+)').exec(html)[1]);
+    check('로그인 · 사용자 선택 · 잠금 화면보다 뒤에 있음', ['auth-screen', 'user-screen', 'lock-screen'].every(n => z(n) > Number(s.$(P).style.zIndex)) && Number(s.$(P).style.zIndex) > 901, s.$(P).style.zIndex);
+  },
+  '21-1. 다른 창 사용 여부 - 묻지 않는 때와 계정 전환': async () => {
+    const P = 'other-window-popup';
+    { const W = new World(sample()), D = W.device(); D.hasLocks = false; const s = screen(D); await W.run(5000); same('목록이 없는 기기', [s.open(P), s.state().loaded], [false, true]); }
+    { const { W, D, s } = await ready(); s.net = offline; await saveMemo(W, s, 'c1', '닫힌 창'); s.die(); const n = screen(D); await W.run(5000); same('잠금 기능이 있는 기기', [n.open(P), onServer(W, 'c1').memo], [false, '닫힌 창']); }
+    { const { W, D } = await lockless(); const b = screen(D, { login: 'user2@example.com' }); await W.run(5000); same('다른 계정의 목록만 있음', b.open(P), false); b.net = offline; await saveMemo(W, b, 'c2', '둘째 계정'); b.die();
+      const s = screen(D); await W.run(3000); same('물음', s.open(P), true); s.signIn('user2@example.com'); await W.run(3000);
+      same('계정이 바뀌어도 창은 하나', [s.open(P), s.doc.querySelectorAll('#' + P).length, W.count('load', s)], [true, 1, 0]);
+      s.tap('answerOtherWindow(true)'); await W.run(3000); same('새 계정의 저장 대기로 한 번 더 물음', s.open(P), true); has('새 계정의 건수', s.$('other-window-count').textContent, '1건');
+      s.tap('answerOtherWindow(false)'); await W.run(20000); same('답하면 진행', [s.open(P), s.state().loaded, onServer(W, 'c2').memo, onServer(W, 'c1').memo], [false, true, '둘째 계정', '메모1']); }
+    { const { W, D } = await lockless(); const s = screen(D); await W.run(3000); same('함께 부르면 같은 답', s.run('askOtherWindow() === askOtherWindow()'), true); s.tap('answerOtherWindow(false)'); await W.run(5000); same('답은 한 번', [s.open(P), onServer(W, 'c1').memo], [false, '닫힌 창']); }
+  },
+  '22. 창이 열려 있는 동안 새 자료': async () => {
+    for (const id of ['asks-sheet', 'failed-sheet']) {
+      const { W, s } = await ready(); if (id === 'asks-sheet') { W.other(setMemo('c1', '상대')); await saveMemo(W, s, 'c1', '나'); } else await tooLong(W, s, 'c1'); await W.run(3000);
+      const count = () => [s.state().asking, s.state().failed], before = count(); s.tap('tapSaveStatus()'); same(id + ' - 열림', s.open(id), true);
+      W.other(setMemo('c3', '새 자료')); await comeBack(W, s, 3000); same(id + ' - 열려 있으면 바뀌지 않음', [s.customer('c3').memo, s.open(id)], ['메모3', true]);
+      s.back(); same(id + ' - 뒤로가기로 닫힘', [s.open(id), count()], [false, before]); await W.run(3000); same(id + ' - 닫으면 바뀜', s.customer('c3').memo, '새 자료');
+      s.run("openSheet('settings-sheet')"); s.run(`openSheet('${id}')`); s.back(); same(id + ' - 그 창만 닫힘', [s.open(id), s.open('settings-sheet')], [false, true]);
+    }
+  },
+  '23. 글자 그대로 표시': async () => {
+    const odd = '<b>굵게</b> "큰" \'작은\' &amp;', d = sample(); d.customers[0].name = '이름' + odd; d.categories[1].name = '분류' + odd;
+    const { W, D, s } = await ready(d); await openEdit(W, s, 'c1'); W.other((x, i, c) => { c('c1').memo = '상대' + odd; c('c1').category = 'k2'; }); s.set('f-memo', '나' + odd); s.set('f-category', 'cuc'); s.tap('submitForm()'); await W.run(3000); s.run('closeAllSheets()');
+    s.tap('tapSaveStatus()'); ['이름' + odd, '상대' + odd, '나' + odd, '분류' + odd].forEach(p => has('확인 필요', askText(s), p)); same('확인 필요 - 태그가 생기지 않음', s.$('asks-sheet').querySelectorAll('b').length, 0); s.back();
+    D.map.set(SQ.PREFIX + 'failed_x', '{깨진' + odd); await openEdit(W, s, 'c1'); s.set('f-memo', odd + '가'.repeat(50001)); s.tap('submitForm()'); await W.run(3000); s.run("closeAllSheets(); openSheet('failed-sheet')");
+    const t = s.$('failed-list').textContent; ['이름' + odd, '메모: ' + odd, '{깨진' + odd].forEach(p => has('저장하지 못한 내용', t, p)); same('저장하지 못한 내용 - 태그가 생기지 않음', s.$('failed-sheet').querySelectorAll('b').length, 0);
+    s.tap('downloadWaiting()', 'failed-sheet'); s.tap('genericConfirmOk()'); ['이름' + odd, '나' + odd, '{깨진' + odd].forEach(p => has('내려받은 파일', s.download.text, p));
   }
 };
 

@@ -75,11 +75,12 @@ class Element {
   contains(n) { for (; n; n = n.parentElement) if (n === this) return true; return false; }
   addEventListener(k, f) { (this.listeners[k] = this.listeners[k] || []).push(f); }
   removeEventListener(k, f) { this.listeners[k] = (this.listeners[k] || []).filter(x => x !== f); }
-  focus() {} blur() {} scrollIntoView() {} setPointerCapture() {}
+  focus() {} select() { this.doc.selected = this; } blur() {} scrollIntoView() {} setPointerCapture() {}
   getBoundingClientRect() { return { left: 0, top: 0, right: 100, bottom: 20, width: 100, height: 20 }; }
   // 태그 안의 동작과 등록한 동작을 실행합니다.
   fire(kind, more) {
     const e = Object.assign({ type: kind, target: this, stopPropagation() {}, preventDefault() {}, touches: [], clientX: 0, clientY: 0, pageX: 0 }, more);
+    if (kind === 'click' && this.tagName === 'A' && this.download) this.doc.onSave(this.download); // 파일 내려받기
     const code = this.attrs['on' + kind];
     if (code) this.doc.run(code, this, e);
     (this.listeners[kind] || []).slice().forEach(f => f.call(this, e));
@@ -148,6 +149,9 @@ class Screen {
       pingNet: null,
       geo: address => ({ lat: 36, lng: 128 }), // 주소 글자 → 좌표. null 이면 구하지 못함, Promise 이면 기다립니다
       confirm: true,
+      clipboard: null,            // 복사 기능. null 이면 없음, 'ok' 이면 됨, 'fail' 이면 실패
+      execCopy: null,             // 이전 복사 방식. null 이면 없음, 아니면 true(됨) · false(실패)
+      copied: null, savedAs: null, // 복사한 글자와 내려받은 파일의 이름
       readTime: 10,               // 파일을 읽는 데 걸리는 시간(ms)
       toasts: [], prompts: 0, reloads: 0, errors: [], shown: [], holds: [], listeners: {}
     }, options);
@@ -163,6 +167,8 @@ class Screen {
     parse(doc, bodyHtml, doc.body);
     doc.getElementById = id => doc.all().find(n => n.id === id) || null;
     doc.createElement = tag => new Element(doc, tag);
+    doc.onSave = name => { me.savedAs = name; };
+    Object.defineProperty(doc, 'execCommand', { get: () => me.execCopy === null ? undefined : () => { if (me.execCopy) me.copied = doc.selected.value; return me.execCopy; } });
     const guard = f => (...a) => { if (me.dead) return; try { return f(...a); } catch (e) { me.errors.push(String(e && e.stack || e)); } };
     const timer = (f, ms) => clock.set(guard(f), ms || 0);
     // 같은 간격으로 되풀이하는 타이머입니다.
@@ -199,7 +205,7 @@ class Screen {
       console: { log() {}, warn() {}, info() {}, error: (...a) => me.errors.push(a.map(x => String(x && x.stack || x)).join(' ')) },
       setTimeout: timer, clearTimeout: id => clock.clear(id), setInterval: setEvery, clearInterval: id => { clock.clear(every.get(id)); every.delete(id); }, requestAnimationFrame: f => timer(f, 16),
       Date: MockDate, AbortController, atob, btoa, URL: { createObjectURL: b => { me.download = b; return 'blob:'; }, revokeObjectURL() {} }, Blob: class { constructor(p) { this.text = p.join(''); } },
-      navigator: { locks: this.device.hasLocks ? this.device.locksFor(this) : undefined, userAgent: 'Mozilla/5.0 (Windows NT 10.0)', vibrate() {} },
+      navigator: { get clipboard() { return me.clipboard === null ? undefined : { writeText: async t => { if (me.clipboard !== 'ok') throw new Error('복사 거부'); me.copied = t; } }; }, locks: this.device.hasLocks ? this.device.locksFor(this) : undefined, userAgent: 'Mozilla/5.0 (Windows NT 10.0)', vibrate() {} },
       location: { href: 'https://example.com/', reload: () => { me.reloads++; } }, history: { pushState() {}, back() {} },
       innerWidth: 400, innerHeight: 800, addEventListener: (k, f) => { (me.listeners[k] = me.listeners[k] || []).push(f); }, removeEventListener() {}, open() {}, print() {},
       confirm: text => { me.shown.push(text); return me.confirm; }, alert() {},

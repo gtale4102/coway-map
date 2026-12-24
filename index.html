@@ -393,6 +393,40 @@
     cursor: pointer; margin-top: 8px;
   }
 
+  /* 확인 필요 · 저장하지 못한 내용 */
+  .sheet-footer { padding: 10px 16px 14px; border-top: 1px solid var(--border); flex-shrink: 0; }
+  .sheet-footer .submit-btn { margin-top: 0; }
+  .wide-btn { width: 100%; margin-top: 12px; }
+  .record-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; margin-bottom: 12px; overflow-wrap: anywhere; }
+  .record-title { font-size: 14px; font-weight: 700; }
+  .record-time, .record-note { font-size: 12px; color: var(--text2); line-height: 1.5; }
+  .record-time { margin-top: 2px; }
+  .record-note { margin-bottom: 10px; }
+  .record-name { font-size: 12px; font-weight: 600; color: var(--text2); margin-bottom: 6px; }
+  .record-text { font-size: 13px; margin-bottom: 8px; line-height: 1.5; }
+  .record-warning { font-size: 12px; color: var(--danger); margin-top: 6px; line-height: 1.5; }
+  .record-box {
+    background: var(--surface2); border-radius: var(--radius-sm); padding: 10px; margin: 8px 0;
+    font-size: 13px; line-height: 1.6; max-height: 40vh; overflow-y: auto;
+    -webkit-user-select: text; user-select: text;
+  }
+  .record-caption { font-size: 12px; color: var(--text2); }
+  .record-line { white-space: pre-wrap; }
+  .record-buttons, .ask-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ask-item { margin-top: 12px; }
+  .ask-choice {
+    min-width: 0; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    padding: 10px; font-size: 13px; line-height: 1.5; cursor: pointer;
+  }
+  .ask-choice.on { border-color: var(--accent); background: rgba(79,124,255,0.15); }
+  .ask-choice.off { opacity: 0.5; cursor: default; }
+  .ask-choice-name { font-size: 12px; font-weight: 600; color: var(--text2); }
+  .ask-choice.on .ask-choice-name { color: var(--accent); }
+  .ask-choice.only-name .ask-choice-name { font-size: 13px; color: var(--text); text-align: center; }
+  .ask-choice-mark { margin-right: 4px; }
+  .ask-choice-value { margin-top: 4px; white-space: pre-wrap; max-height: 40vh; overflow-y: auto; }
+  .copy-area { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; }
+
   /* CATEGORY MANAGER */
   .category-row {
     display: flex; align-items: center; gap: 8px;
@@ -933,6 +967,11 @@
       <label class="form-label">분류</label>
       <select class="form-select" id="f-category"></select>
     </div>
+    <div class="form-group" id="f-owner-group" style="display:none;">
+      <label class="form-label">소유자</label>
+      <select class="form-select" id="f-owner"></select>
+      <div class="setting-desc" style="margin-top:6px;">소유자를 변경하면 문자발송의 발송 대상도 변경됩니다</div>
+    </div>
 
 
     <div class="section-divider">주소 / 지점 / 담당자</div>
@@ -1108,6 +1147,20 @@
       </div>
       <button class="action-btn secondary" style="padding:8px 12px; font-size:12px;" onclick="openSheet('trash-sheet')">열기</button>
     </div>
+    <div class="setting-row">
+      <div class="setting-info">
+        <div class="setting-title">저장하지 못한 내용</div>
+        <div class="setting-desc" id="failed-count-desc">삭제 전까지 이 기기에 보관 · 0건</div>
+      </div>
+      <button class="action-btn secondary" style="padding:8px 12px; font-size:12px;" onclick="openSheet('failed-sheet')">열기</button>
+    </div>
+    <div class="setting-row">
+      <div class="setting-info">
+        <div class="setting-title">저장 대기 내용 내려받기</div>
+        <div class="setting-desc">서버에 저장되지 않은 내용을 파일로 보관</div>
+      </div>
+      <button class="action-btn secondary" style="padding:8px 12px; font-size:12px;" onclick="downloadWaiting()">내려받기</button>
+    </div>
     <div style="margin-top:20px; padding:12px; background:var(--surface2); border-radius:var(--radius-sm); font-size:12px; color:var(--text2); line-height:1.6;">
       ✅ 구글 시트 연동 중 - 데이터가 자동으로 저장됩니다.<br>
       인터넷 연결이 끊기면 로컬 데이터로 동작합니다.<br>
@@ -1203,6 +1256,38 @@
   <div class="sheet-body" id="trash-body"></div>
 </div>
 
+<!-- 확인 필요 창 -->
+<div class="bottom-sheet" id="asks-sheet">
+  <div class="sheet-handle"></div>
+  <div class="sheet-header">
+    <div class="sheet-title">확인 필요</div>
+    <button class="sheet-close" onclick="closeSheet('asks-sheet')">✕</button>
+  </div>
+  <div class="sheet-body" id="asks-body">
+    <div id="asks-intro" class="record-note">상대방이 먼저 수정한 내용이 있습니다. 항목마다 저장할 내용을 선택해주세요.</div>
+    <div id="asks-list"></div>
+    <div id="asks-rest" class="record-note"></div>
+  </div>
+  <div id="asks-footer" class="sheet-footer"><button class="submit-btn" onclick="confirmAsks()">확인</button></div>
+</div>
+
+<!-- 저장하지 못한 내용 창 -->
+<div class="bottom-sheet" id="failed-sheet">
+  <div class="sheet-handle"></div>
+  <div class="sheet-header">
+    <div class="sheet-title">저장하지 못한 내용</div>
+    <button class="sheet-close" onclick="closeSheet('failed-sheet')">✕</button>
+  </div>
+  <div class="sheet-body" id="failed-body">
+    <div id="failed-list"></div>
+    <div class="setting-row" id="failed-skipped" style="display:none;">
+      <div class="setting-info"><div class="setting-title" id="failed-skipped-text"></div></div>
+      <button class="action-btn secondary" style="padding:8px 12px; font-size:12px;" onclick="openSkippedFromFailed()">보기</button>
+    </div>
+    <button class="action-btn secondary wide-btn" onclick="downloadWaiting()">저장 대기 내용 내려받기</button>
+  </div>
+</div>
+
 <!-- ADDRESS SEARCH OVERLAY -->
 <div id="address-search-overlay" style="display:none; position:fixed; inset:0; background:var(--bg); z-index:700; flex-direction:column;">
   <div class="sheet-header" style="border-bottom:1px solid var(--border);">
@@ -1294,6 +1379,18 @@
   </div>
   <div id="skipped-items-list" style="max-height:40vh; overflow-y:auto; overflow-wrap:anywhere;"></div>
   <button class="action-btn primary" style="width:100%; margin-top:14px; padding:10px;" onclick="confirmSkippedItems()">확인</button>
+</div>
+
+<!-- 다른 창 사용 여부 확인 창. 다른 팝업보다 위, 로그인 · 사용자 선택 · PIN 잠금 화면보다 아래에 둡니다 -->
+<div id="other-window-backdrop" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:950;"></div>
+<div id="other-window-popup" style="display:none; position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:951; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:20px; width:300px; max-width:calc(100vw - 40px); font-size:13px; line-height:1.6;">
+  <div style="font-size:15px; font-weight:700; margin-bottom:10px;">다른 창에서 이 앱을 사용하고 있습니까?</div>
+  <div id="other-window-count" style="margin-bottom:6px;"></div>
+  <div style="font-size:12px; color:var(--text2);">다른 창이 모두 닫혀 있을 때만 「아니요」를 선택해주세요. 「아니요」를 선택하면 저장 대기를 이어서 전송합니다.</div>
+  <div style="display:flex; gap:8px; margin-top:16px;">
+    <button class="action-btn secondary" style="flex:1; padding:10px;" onclick="answerOtherWindow(true)">예</button>
+    <button class="action-btn secondary" style="flex:1; padding:10px;" onclick="answerOtherWindow(false)">아니요</button>
+  </div>
 </div>
 
 <!-- 이름 중복 선택 팝업 (신규 고객사 등록 시 이름이 겹치는 경우) -->
@@ -3115,7 +3212,7 @@ var StorageQueue = (function () {
     function asks() {
       var w = compose();
       return mineOnly().filter(function (e) { return e.ask; }).map(function (e) {
-        return { id: e.id, rev: e.ask.rev, at: e.at, ready: e.ask.ready, items: e.ask.items.map(function (x) {
+        return { id: e.id, rev: e.ask.rev, at: e.at, ready: e.ask.ready, lines: describe(e.ops, w), items: e.ask.items.map(function (x) {
           var o = e.ops.filter(function (p) { return p.t === x.t && p.id === x.id && p.k === x.k; })[0] || x;
           var name = x.reason === 'in-trash' ? customerOf({ t: 'cust', id: x.cid }, w) : x.t === 'cust' && plain(x.current) && x.current.name ? x.current.name : customerOf(o, w);
           return {
@@ -3596,6 +3693,7 @@ const saveQueue = StorageQueue.create({
   random: () => Math.random(),
   onState: onQueueState,
   onNotice: onQueueNotice,
+  otherWindowOpen: askOtherWindow, // 잠금 기능이 없는 브라우저에서만 불립니다
 });
 
 function newId(prefix) { return saveQueue.newId(prefix); }
@@ -3638,6 +3736,7 @@ function onQueueState(s) {
   // 새 자료가 있는데 표시하지 못한 동안 1초마다 다시 확인합니다.
   if (s.stale && !staleTimer) staleTimer = setInterval(showWaitingData, 1000);
   if (s.loaded && !firstLoadSeen) { firstLoadSeen = true; requestSkippedItems(); }
+  refreshSaveScreens(s);
 }
 function showWaitingData() {
   if (!saveQueue.state().stale) { clearInterval(staleTimer); staleTimer = null; return; }
@@ -3743,7 +3842,7 @@ function tellNotice(n) {
   const text = n.kind === 'server' ? serverNoticeText(n.notices) : {
     damaged: DAMAGED_TEXT,
     unreadable: '읽을 수 없는 저장 대기를 따로 보관했습니다',
-    'already-saved': '상대 값을 골랐지만 내 값이 이미 저장되어 있었습니다',
+    'already-saved': '저장하지 않기로 선택했으나 내 수정 내용이 이미 저장되어 있었습니다',
     failed: SAVE_RESULT_TEXT.failed,
     'not-recorded': SAVE_RESULT_TEXT.unrecorded,
     'screen-error': '화면을 다시 그리지 못했습니다. 새로 고쳐주세요',
@@ -3809,11 +3908,484 @@ function renderSaveStatus() {
 function tapSaveStatus() {
   const top = queueState ? saveStatusItems(queueState)[0] : null;
   if (!top) return;
-  if (top.kind === 'login') signInAgain();
+  if (top.kind === 'login') { signInAgain(); return; }
   if (top.kind === 'reload') {
     if (queueState.recorded) location.reload();
     else showGenericConfirm('기기에 기록하지 못한 내용이 있습니다. 새로 고치면 그 내용이 사라집니다. 계속할까요?', () => location.reload());
+    return;
   }
+  // 확인 필요의 건수(asking)에는 이어진 저장도 들어 있어, 실제로 답할 물음이 있는지로 정합니다.
+  if (saveQueue.asks().length) openSheet('asks-sheet');
+  else if (queueState.failed) openSheet('failed-sheet');
+}
+
+// ==================== 확인 필요 · 저장하지 못한 내용 ====================
+// 저장 대기 기능이 돌려주는 내용을 표시하는 창입니다. 고객사명과 입력값이 들어 있으므로 값은 모두 글자로만 넣고
+// (textContent), 번호와 값은 태그 안에 적지 않고 요소를 만들 때 동작에 붙입니다.
+const EMPTY_VALUE_TEXT = '(값 없음)';
+const UNKNOWN_NAME_TEXT = '(이름을 확인할 수 없음)';
+const OWNER_NAMES = new Map([['태일', '김태일'], ['정열', '정열']]);
+const LOG_TYPE_NAMES = new Map([['visit', '방문'], ['call', '전화'], ['sms', '메시지']]);
+
+function newElement(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+function newButton(className, text, onClick) {
+  const el = newElement('button', className, text);
+  el.addEventListener('click', onClick);
+  return el;
+}
+// 기기 시간대의 「2026-12-25 14:30」 모양입니다. 시각이 없거나 0 이면 빈 글자입니다.
+function formatStamp(v) {
+  const d = v ? new Date(v) : null;
+  if (!d || isNaN(d.getTime())) return '';
+  const two = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+// ── 값을 읽을 수 있는 글자로 바꾸기 ──
+// 분류 · 폴더 · 고객사의 이름을 찾지 못하면 저장 대기 기능이 번호를 그대로 돌려줍니다. 앱이 만드는 번호의 모양이면 이름을
+// 모르는 것으로 봅니다.
+function looksLikeId(text) { return /^[a-z]+_[0-9a-z]+_[0-9a-z]+_[0-9a-z]{12,}$/.test(text) || /^[a-z]+_?\d{10,}[0-9a-z_]*$/.test(text); }
+function parseOr(text, fallback) { try { return JSON.parse(text); } catch (e) { return fallback; } }
+function contactsText(list) { return list.map(x => [x && x.name, x && x.phone].filter(Boolean).join(' · ')).join('\n'); }
+
+// table 은 탭 이름, label 은 항목 이름, value 는 저장 대기 기능이 돌려준 글자입니다.
+function fieldText(table, label, value) {
+  const text = String(value === undefined || value === null ? '' : value);
+  if (text === '') return EMPTY_VALUE_TEXT;
+  if (label === 'contacts') { const list = parseOr(text, null); return Array.isArray(list) ? contactsText(list) || EMPTY_VALUE_TEXT : text; }
+  switch (table + '/' + label) {
+    case '고객사/소유자': return OWNER_NAMES.get(text) || text;
+    case '고객사/등록일': case '고객사/삭제일': case '이동 경로/저장 시각': return formatStamp(text) || text;
+    case '컨택 이력/유형': return LOG_TYPE_NAMES.get(text) || text;
+    case '고객사/분류': case '고객사/폴더': case '고객사/합쳐질 고객사': case '주소/고객사': case '컨택 이력/고객사': case '컨택 이력/주소':
+      return looksLikeId(text) ? UNKNOWN_NAME_TEXT : text;
+    case '이동 경로/출발지': { const o = parseOr(text, null); return o && typeof o === 'object' ? String(o.label || [o.lat, o.lng].join(', ')) : text; }
+    case '이동 경로/경유지': { const list = parseOr(text, null); return Array.isArray(list) ? list.map(x => (x && x.name) || UNKNOWN_NAME_TEXT).join(' → ') : text; }
+  }
+  return text;
+}
+function fieldTitle(table, label) {
+  if (label === 'contacts') return '이전 담당자 목록';
+  return label === '고객사' ? '옮길 고객사' : label;
+}
+
+// 변경 내용(lines)을 표시할 줄로 바꿉니다. [{ title 무엇을 실행했는지, name 항목, value 값, before 수정 전 }]
+// 값이 없는 동작(휴지통으로 이동 · 복원 · 병합 · 삭제)도 무엇을 실행한 것인지 알 수 있게 합니다.
+const LINE_TITLES = { '수정': '입력한 내용', '추가': '추가하려는 내용', '삭제': '삭제하려는 내용', '병합': '병합', '영구 삭제': '영구 삭제' };
+function lineRows(lines, customer) {
+  const rows = [], moves = new Set();
+  (Array.isArray(lines) ? lines : []).forEach(x => {
+    if (!x || (x.table === '고객사' && ['삭제일', 'lat', 'lng'].indexOf(x.label) !== -1)) return;
+    const whose = x.customer && x.customer !== customer ? x.customer + ' · ' : '';
+    const row = { title: LINE_TITLES[x.kind] || '입력한 내용', name: `${whose}${x.table} · ${fieldTitle(x.table, x.label)}`, value: fieldText(x.table, x.label, x.kind === '삭제' ? x.before : x.after), before: null };
+    if (x.kind === '병합') row.name = whose + '합쳐질 고객사';
+    else if (x.kind === '영구 삭제') { row.name = '고객사'; row.value = x.customer || customer || UNKNOWN_NAME_TEXT; }
+    else if (x.kind === '수정' && x.table === '고객사' && x.label === '상태') {
+      row.title = '실행한 동작';
+      row.name = whose + '고객사';
+      row.value = x.after === StorageRules.TRASH ? '휴지통으로 이동' : x.after === StorageRules.LIVE ? '복원' : row.value;
+    } else if (x.kind === '수정') row.before = fieldText(x.table, x.label, x.before);
+    // 분리와 병합은 주소와 이력마다 같은 줄이 나오므로 한 번만 표시합니다.
+    if (x.label === '고객사' && x.kind === '수정') {
+      const key = row.name + '\n' + row.value;
+      if (moves.has(key)) return;
+      moves.add(key);
+    }
+    rows.push(row);
+  });
+  return rows;
+}
+function fillLineRows(box, rows, short) {
+  let title = null;
+  rows.forEach(r => {
+    if (r.title !== title) box.appendChild(newElement('div', 'record-caption', r.title));
+    title = r.title;
+    box.appendChild(newElement('div', 'record-line', `${r.name}: ${short ? short(r.value) : r.value}`));
+  });
+  if (!rows.length) box.appendChild(newElement('div', 'record-line', '순서나 위치만 변경되어 표시할 값이 없습니다'));
+}
+
+// ── 확인 필요 창 ──
+// 표시한 물음입니다. rev 는 화면에 값을 표시했을 때의 것이며, 답할 때도 이것을 씁니다. 답하는 순간에 새로 읽으면 사용자가
+// 보지 않은 상대의 새 값을 덮게 됩니다. picks 는 항목마다 고른 것('theirs' · 'mine' · null)입니다.
+let askView = [];
+let askNameMissing = false; // 이름을 찾지 못한 채 표시한 것이 있음
+const ASK_CHANGED_TEXT = '상대방이 다시 수정했습니다. 변경된 내용을 확인한 뒤 다시 선택해주세요';
+const ASK_RESET_TEXT = '서버의 자료를 새로 조회했습니다. 내용을 확인한 뒤 다시 선택해주세요';
+const ASK_LOADING_TEXT = '서버의 자료를 조회한 뒤 선택할 수 있습니다';
+
+// 물음의 내용입니다. 상대가 고치지 않아도 새로 조회하면 rev 가 바뀔 수 있어(행 안의 항목 순서가 다름), 상대가 다시 수정했다고
+// 안내할지는 순서를 맞춘 내용으로 정합니다.
+function askContent(ask) {
+  const sorted = v => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.keys(v).sort().map(k => [k, sorted(v[k])]) : v;
+  return JSON.stringify(sorted(ask.items));
+}
+
+// fresh 는 창을 열 때이며, 앞의 선택을 비우고 처음부터 그립니다. 아니면 표시한 것과 다를 때만 다시 그리고, rev 가 같은 묶음의 선택은 유지합니다.
+function renderAsks(fresh) {
+  if (fresh) askView = [];
+  const asks = saveQueue.asks();
+  const key = list => JSON.stringify(list.map(a => [a.id, a.rev, !!a.ready]));
+  if (fresh || askNameMissing || key(asks) !== key(askView)) {
+    const body = document.getElementById('asks-body'), top = body.scrollTop;
+    const list = document.getElementById('asks-list');
+    list.textContent = '';
+    askNameMissing = false;
+    askView = asks.map(ask => {
+      const old = askView.find(v => v.id === ask.id);
+      const kept = !!old && old.rev === ask.rev;
+      const content = askContent(ask);
+      const view = {
+        id: ask.id, rev: ask.rev, ready: !!ask.ready, content,
+        picks: kept ? old.picks : ask.items.map(() => null),
+        // 조회를 기다리던 물음에 값이 채워진 것은 상대가 다시 고친 것이 아닙니다.
+        changed: !!old && (old.changed || (!kept && old.ready && old.content !== content)),
+        reset: !!old && (old.reset || (!kept && old.picks.some(Boolean))),
+      };
+      list.appendChild(askGroup(ask, view));
+      return view;
+    });
+    if (!asks.length) list.appendChild(newElement('div', 'empty-state', '확인할 내용이 없습니다'));
+    askNameMissing = asks.length > 0 && list.textContent.includes(UNKNOWN_NAME_TEXT);
+    body.scrollTop = top;
+  }
+  const more = saveQueue.state().asking - asks.length;
+  const rest = document.getElementById('asks-rest');
+  rest.textContent = asks.length && more > 0 ? `함께 수정한 다른 항목 ${more}건은 선택을 마친 뒤 이어서 처리하며, 다시 확인이 필요할 수 있습니다` : '';
+  document.getElementById('asks-intro').style.display = asks.length ? 'block' : 'none';
+  document.getElementById('asks-footer').style.display = asks.length ? 'block' : 'none';
+}
+
+function askGroup(ask, view) {
+  const box = newElement('div', 'record-card');
+  const customer = (ask.items.find(x => x.customer) || {}).customer || '';
+  box.appendChild(newElement('div', 'record-title', customer || (ask.items[0] || {}).table || ''));
+  const at = formatStamp(ask.at);
+  if (at) box.appendChild(newElement('div', 'record-time', '저장 실행 ' + at));
+  if (view.changed || view.reset) box.appendChild(newElement('div', 'record-warning', view.changed ? ASK_CHANGED_TEXT : ASK_RESET_TEXT));
+  let linesShown = false;
+  ask.items.forEach((item, i) => {
+    const part = newElement('div', 'ask-item');
+    if (item.customer && item.customer !== customer) part.appendChild(newElement('div', 'record-name', item.customer));
+    if (item.reason === 'in-trash') {
+      part.appendChild(newElement('div', 'record-text', '상대방이 휴지통으로 이동한 고객사입니다.'));
+      if (!linesShown) fillLineRows(part.appendChild(newElement('div', 'record-box')), lineRows(ask.lines, customer));
+      linesShown = true;
+      askChoices(part, view, i, ['저장하지 않음'], ['복원하고 저장']);
+      part.appendChild(newElement('div', 'record-warning', '「저장하지 않음」을 선택하면 입력한 내용이 삭제됩니다.'));
+    } else if (item.kind === 'set') {
+      part.appendChild(newElement('div', 'record-name', `${item.table} · ${fieldTitle(item.table, item.label)}${askAddressText(item)}`));
+      askChoices(part, view, i, ['상대방 수정 내용', fieldText(item.table, item.label, item.current)], ['내 수정 내용', fieldText(item.table, item.label, item.mine)]);
+    } else if (item.kind === 'purge') {
+      part.appendChild(newElement('div', 'record-text', '영구 삭제하려는 고객사의 내용이 변경되었습니다.'));
+      if (view.ready) fillValues(part, null, customerValues(item.shown));
+      askChoices(part, view, i, ['영구 삭제하지 않음'], ['영구 삭제']);
+      part.appendChild(newElement('div', 'record-warning', '영구 삭제한 고객사는 복원할 수 없습니다.'));
+    } else {
+      const merge = item.kind === 'merge';
+      part.appendChild(newElement('div', 'record-text', merge ? '병합하려는 고객사를 상대방이 수정했습니다.' : `삭제하려는 ${withObject(item.table)} 상대방이 수정했습니다.`));
+      fillValues(part, '상대방 수정 내용', rowValues(item.table, item.currentRow));
+      if (merge) fillValues(part, null, lineRows(ask.lines.filter(x => x.kind === '병합'), customer).map(r => [r.name, r.value]));
+      askChoices(part, view, i, [merge ? '병합하지 않음' : '삭제하지 않음'], [merge ? '병합' : '삭제']);
+    }
+    box.appendChild(part);
+  });
+  if (!view.ready) box.appendChild(newElement('div', 'record-warning', ASK_LOADING_TEXT));
+  return box;
+}
+function withObject(word) { return word + ((word.charCodeAt(word.length - 1) - 0xac00) % 28 ? '을' : '를'); }
+
+// 고객사에 주소가 둘 이상이면 어느 주소의 항목인지 함께 표시합니다.
+function askAddressText(item) {
+  if (item.table !== '주소') return '';
+  const c = customers.concat(trash).find(x => (x.addresses || []).some(a => a.id === item.id));
+  return c && c.addresses.length > 1 ? ` (${addressTitle(c.addresses.find(a => a.id === item.id))})` : '';
+}
+
+// 둘 가운데 하나를 고르는 칸입니다. theirs 와 mine 은 [이름, 값]이며 값이 없으면 이름만 표시합니다.
+function askChoices(part, view, index, theirs, mine) {
+  const row = part.appendChild(newElement('div', 'ask-choices')), options = [];
+  row.setAttribute('role', 'radiogroup');
+  const paint = () => options.forEach(o => {
+    const on = view.picks[index] === o.choice;
+    o.el.classList.toggle('on', on);
+    o.el.setAttribute('aria-checked', String(on));
+    o.mark.textContent = on ? '●' : '○';
+  });
+  [['theirs', theirs], ['mine', mine]].forEach(([choice, [name, value]]) => {
+    const el = row.appendChild(newElement('div', value === undefined ? 'ask-choice only-name' : 'ask-choice'));
+    const head = el.appendChild(newElement('div', 'ask-choice-name'));
+    const mark = head.appendChild(newElement('span', 'ask-choice-mark'));
+    head.appendChild(newElement('span', '', name));
+    if (value !== undefined) el.appendChild(newElement('div', 'ask-choice-value', value));
+    el.setAttribute('role', 'radio');
+    el.setAttribute('data-choice', choice);
+    el.setAttribute('tabindex', view.ready ? '0' : '-1');
+    if (!view.ready) { el.classList.add('off'); el.setAttribute('aria-disabled', 'true'); }
+    const choose = () => { if (view.ready) { view.picks[index] = choice; paint(); } };
+    el.addEventListener('click', choose);
+    el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } });
+    options.push({ choice, el, mark });
+  });
+  paint();
+}
+
+function fillValues(part, caption, values) {
+  const box = part.appendChild(newElement('div', 'record-box'));
+  if (caption) box.appendChild(newElement('div', 'record-caption', caption));
+  values.forEach(([name, value]) => box.appendChild(newElement('div', 'record-line', `${name}: ${value}`)));
+}
+// 저장된 행에서 사람이 읽을 항목만 [이름, 값]으로 뽑습니다. 번호 · 순서 · 상태 · 좌표와 서버가 적는 값은 뺍니다.
+const HIDDEN_FIELDS = ['cid', 'order', 'status', 'gone', 'into', 'lat', 'lng', 'addressId', 'createdAt', 'deletedAt', 'updatedAt', 'updatedBy', 'by', 'at'];
+function rowValues(table, row) {
+  const key = StorageRules.TABLES.find(t => StorageRules.TABS[t].title === table);
+  if (!key || !row) return [];
+  const nameIn = (list, id) => { const x = list.find(k => k.id === id); return x && x.name ? x.name : UNKNOWN_NAME_TEXT; };
+  const values = StorageRules.TABS[key].columns.filter(c => c[1] && HIDDEN_FIELDS.indexOf(c[1]) === -1).map(([title, field]) => {
+    const label = title.replace(/ID$/, ''), v = row[field];
+    if (StorageRules.isEmpty(v)) return [label, EMPTY_VALUE_TEXT];
+    if (field === 'category') return [label, nameIn(categories, v)];
+    if (field === 'manualFolderId') return [label, nameIn(manualFolders, v)];
+    return [label, fieldText(table, label, typeof v === 'object' ? JSON.stringify(v) : v)];
+  });
+  const contacts = row['x:contacts'];
+  if (Array.isArray(contacts) && contacts.length) values.push([fieldTitle(table, 'contacts'), contactsText(contacts)]);
+  return values;
+}
+// 영구 삭제하려는 고객사 전체입니다.
+function customerValues(c) {
+  if (!c) return [['고객사', UNKNOWN_NAME_TEXT]];
+  const text = v => StorageRules.isEmpty(v) ? EMPTY_VALUE_TEXT : String(v);
+  const values = [['고객사명', text(c.name)], ['메모', text(c.memo)]];
+  (c.addresses || []).forEach(a => {
+    values.push(['주소', text([a.label, a.address, a.detail].filter(Boolean).join(' · '))]);
+    values.push(['담당자', text(a.contactName)], ['연락처', text(a.contactPhone)]);
+  });
+  if (!(c.addresses || []).length) values.push(['주소', EMPTY_VALUE_TEXT]);
+  (Array.isArray(c.contacts) ? c.contacts : []).forEach(x => values.push(['담당자', text(x.name)], ['연락처', text(x.phone)]));
+  (c.logs || []).forEach(l => values.push(['이력', [l.date, LOG_TYPE_NAMES.get(l.type) || l.type].filter(Boolean).join(' ') + ' · ' + text(l.memo)]));
+  if (!(c.logs || []).length) values.push(['이력', EMPTY_VALUE_TEXT]);
+  return values;
+}
+
+// 선택을 마친 묶음만 답합니다. 답하는 도중에 상태 알림이 와서 창이 다시 그려지므로, 답할 것을 먼저 모두 모아 둡니다.
+function confirmAsks() {
+  const done = askView.filter(v => v.ready && v.picks.every(Boolean)).map(v => ({ id: v.id, rev: v.rev, choices: v.picks.slice() }));
+  const left = askView.filter(v => done.every(d => d.id !== v.id));
+  const count = { ok: 0, changed: 0, loading: 0, gone: 0, choices: 0 };
+  done.forEach(d => { const r = saveQueue.answer(d.id, d.rev, d.choices); count[r.ok ? 'ok' : r.error]++; });
+  const texts = [];
+  if (count.ok) texts.push('선택한 내용을 반영했습니다');
+  if (left.some(v => v.ready)) texts.push('선택하지 않은 항목이 있습니다');
+  if (count.changed || count.choices) texts.push(ASK_CHANGED_TEXT);
+  if (count.loading || left.some(v => !v.ready)) texts.push(ASK_LOADING_TEXT);
+  if (texts.length) showLongToast(texts.join(' · '));
+  if (!done.length) return;
+  renderAsks();
+  if (count.ok && !askView.length) closeSheet('asks-sheet');
+}
+
+// ── 저장하지 못한 내용 창 ──
+const FAILED_REASON_TEXT = new Map([
+  ['too-long', '한 칸에 저장할 수 있는 글자 수(5만 자)를 넘음'],
+  ['reject', '서버가 저장을 거부함'],
+  ['verify', '저장한 값을 서버에서 확인하지 못함'],
+  ['linked', '앞에서 저장하지 못한 내용에 이어진 수정'],
+  ['deleted', '상대방이 삭제한 항목'],
+  ['merged', '다른 고객사에 병합된 고객사'],
+  ['purged', '영구 삭제된 고객사'],
+  ['moved', '다른 고객사로 옮겨진 주소'],
+  ['no-customer', '저장할 고객사가 없음'],
+  ['exists', '같은 번호의 자료가 이미 있음'],
+  ['protected', '삭제할 수 없는 분류'],
+  ['not-in-trash', '휴지통에 없는 고객사'],
+  ['unreadable', '기기에 기록된 내용을 읽을 수 없음'],
+]);
+function failedReasonText(reason) { return FAILED_REASON_TEXT.get(reason) || '저장하지 못함'; }
+function failedTime(r) { return Number(r.savedAt) || Number(r.at) || 0; }
+function recordTitle(r) {
+  const lines = Array.isArray(r.lines) ? r.lines.filter(Boolean) : [];
+  if (lines.length) return (lines.find(x => x.customer) || {}).customer || lines[0].table || '';
+  return StorageRules.isEmpty(r.raw) ? '' : '읽을 수 없는 기록';
+}
+const SHORT_TEXT_LENGTH = 200;
+function shortText(v) {
+  const chars = [...String(v)];
+  return chars.length > SHORT_TEXT_LENGTH ? `${chars.slice(0, SHORT_TEXT_LENGTH).join('')}… (전체 ${chars.length}자)` : String(v);
+}
+
+let failedView = '';         // 지금 표시한 목록
+function renderFailedCount(s) { document.getElementById('failed-count-desc').textContent = `삭제 전까지 이 기기에 보관 · ${s.failed}건`; }
+function renderFailed(fresh) {
+  const all = saveQueue.failedList();
+  const key = approvedEmail + JSON.stringify(all.map(r => r.id));
+  if (!fresh && key === failedView) return;
+  failedView = key;
+  const records = all.filter(r => !isSkippedRecord(r)).reverse().sort((a, b) => failedTime(b) - failedTime(a));
+  const list = document.getElementById('failed-list');
+  list.textContent = '';
+  records.forEach(r => list.appendChild(failedCard(r)));
+  if (!records.length) list.appendChild(newElement('div', 'empty-state', '저장하지 못한 내용이 없습니다'));
+  const skipped = all.length - records.length;
+  document.getElementById('failed-skipped').style.display = skipped ? 'flex' : 'none';
+  document.getElementById('failed-skipped-text').textContent = `가져오기에서 건너뛴 항목 ${skipped}건`;
+}
+function failedCard(r) {
+  const box = newElement('div', 'record-card'), title = recordTitle(r);
+  box.appendChild(newElement('div', 'record-title', title || UNKNOWN_NAME_TEXT));
+  const info = [formatStamp(failedTime(r)), r.account && r.account !== approvedEmail ? '입력 계정 ' + r.account : ''].filter(Boolean).join(' · ');
+  if (info) box.appendChild(newElement('div', 'record-time', info));
+  box.appendChild(newElement('div', 'record-warning', '사유: ' + failedReasonText(r.reason)));
+  const content = box.appendChild(newElement('div', 'record-box'));
+  if (StorageRules.isEmpty(r.raw)) fillLineRows(content, lineRows(r.lines, title), shortText);
+  else content.appendChild(newElement('div', 'record-line', shortText(r.raw)));
+  const buttons = box.appendChild(newElement('div', 'record-buttons'));
+  buttons.appendChild(newButton('action-btn secondary', '내용 복사', () => copyFailed(r)));
+  buttons.appendChild(newButton('action-btn danger', '삭제', () => deleteFailed(r.id)));
+  return box;
+}
+// 복사하는 글자입니다. 값은 자르지 않습니다.
+function failedText(r) {
+  if (!StorageRules.isEmpty(r.raw)) return String(r.raw);
+  const title = recordTitle(r), out = ['고객사: ' + (title || UNKNOWN_NAME_TEXT)];
+  let last = null;
+  lineRows(r.lines, title).forEach(x => {
+    if (x.title !== last) out.push(`[${x.title}]`);
+    last = x.title;
+    out.push(`${x.name}: ${x.value}`);
+  });
+  return out.join('\n');
+}
+async function copyFailed(r) {
+  if (await copyText(failedText(r))) showToast('내용을 복사했습니다');
+  else showLongToast('내용을 복사하지 못했습니다. 표시된 내용을 길게 눌러 직접 선택해주세요');
+}
+// 복사했으면 true 를 돌려줍니다. 브라우저의 복사 기능이 없거나 실패하면 이전 방식으로 합니다.
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch (e) { /* 아래의 이전 방식으로 합니다 */ }
+  const area = newElement('textarea', 'copy-area');
+  try {
+    area.value = text;
+    document.body.appendChild(area);
+    area.focus();
+    area.select();
+    return document.execCommand('copy') === true;
+  } catch (e) {
+    return false;
+  } finally {
+    area.remove();
+  }
+}
+function deleteFailed(id) {
+  showGenericConfirm('이 내용을 삭제할까요? 삭제하면 되돌릴 수 없습니다.', () => {
+    const ok = saveQueue.removeFailed(id) && !saveQueue.failedList().some(r => r.id === id);
+    renderFailed();
+    if (ok) showToast('삭제되었습니다'); else showLongToast('삭제하지 못했습니다');
+  });
+}
+// 뒤로가기로 닫았던 건도 이때는 표시합니다.
+function openSkippedFromFailed() {
+  saveQueue.failedList().filter(isSkippedRecord).forEach(r => skippedDismissed.delete(r.id));
+  closeAllSheets();
+  showSkippedItems(true);
+}
+
+// ── 저장 대기 내용 내려받기 ──
+function downloadWaiting() {
+  const isNone = x => !x.waiting.length && !x.failed.length && !x.unreadable.length;
+  if (isNone(saveQueue.exportWaiting())) { showToast('내려받을 내용이 없습니다'); return; }
+  showGenericConfirm('파일에 고객 정보가 들어 있습니다. 내용을 다시 입력한 뒤 파일을 삭제해주세요. 내려받을까요?', () => {
+    const data = saveQueue.exportWaiting();
+    if (isNone(data)) { showToast('내려받을 내용이 없습니다'); return; }
+    const stamp = formatStamp(data.at), name = `저장대기내용_${stamp.replace(' ', '_').replace(':', '')}.txt`;
+    try {
+      // 윈도 메모장에서 한글과 줄이 깨지지 않게 맨 앞에 BOM 을 두고 줄 끝을 맞춥니다.
+      const blob = new Blob(['\uFEFF' + waitingFileText(data, stamp).replace(/\r\n?|\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showLongToast(`파일을 내려받습니다: ${name} (다운로드 폴더 확인)`);
+    } catch (e) {
+      showLongToast('파일을 내려받지 못했습니다');
+    }
+  });
+}
+function waitingFileText(data, stamp) {
+  const out = ['저장 대기 내용', `내려받은 시각: ${stamp}`, `저장 대기 ${data.waiting.length}건 · 저장하지 못한 내용 ${data.failed.length}건 · 읽을 수 없는 기록 ${data.unreadable.length}건`, '이 파일에는 고객 정보가 들어 있습니다. 내용을 다시 입력한 뒤 파일을 삭제해주세요.'];
+  const section = (title, list, add) => {
+    out.push('', `==== ${title} ${list.length}건 ====`);
+    list.forEach((r, i) => { out.push('', `${i + 1}.`); add(r); });
+  };
+  const record = r => {
+    const title = recordTitle(r);
+    out.push(`시각: ${formatStamp(failedTime(r)) || EMPTY_VALUE_TEXT}`, `계정: ${r.account || EMPTY_VALUE_TEXT}`, `고객사: ${title || UNKNOWN_NAME_TEXT}`);
+    if (r.reason) out.push(`사유: ${failedReasonText(r.reason)}`);
+    if (!StorageRules.isEmpty(r.raw)) { out.push('기록된 내용:', String(r.raw)); return; }
+    lineRows(r.lines, title).forEach(x => {
+      out.push(`- ${x.name}`);
+      if (x.before !== null) out.push(`  수정 전: ${x.before}`);
+      out.push(`  ${x.title}: ${x.value}`);
+    });
+  };
+  section('저장 대기', data.waiting, record);
+  section('저장하지 못한 내용', data.failed, record);
+  section('읽을 수 없는 기록', data.unreadable, text => out.push(String(text)));
+  return out.join('\n') + '\n';
+}
+
+// ── 다른 창 사용 여부 확인 창 ──
+// 잠금 기능이 없는 브라우저에서 닫힌 창의 저장 대기를 이어받아도 되는지 묻습니다. 답할 때까지 첫 조회를 시작하지 않습니다.
+// 두 창이 같은 내용을 함께 전송하지 않도록, 「아니요」를 직접 눌렀을 때만 이어받습니다.
+let otherWindowAsk = null;   // 답을 기다리는 중이면 { promise, done }
+function askOtherWindow() {
+  if (!otherWindowAsk) {
+    otherWindowAsk = {};
+    otherWindowAsk.promise = new Promise(resolve => { otherWindowAsk.done = resolve; });
+    renderOtherWindowCount(saveQueue.state());
+    document.getElementById('other-window-backdrop').style.display = 'block';
+    document.getElementById('other-window-popup').style.display = 'block';
+    pushNavGuard();
+  }
+  return otherWindowAsk.promise;
+}
+function renderOtherWindowCount(s) {
+  const el = document.getElementById('other-window-count');
+  el.textContent = s.leftBehind ? `이 기기에 저장 대기 ${s.leftBehind}건이 남아 있습니다.` : '';
+  el.style.display = s.leftBehind ? 'block' : 'none';
+}
+function answerOtherWindow(open) {
+  if (!otherWindowAsk) return;
+  const done = otherWindowAsk.done;
+  otherWindowAsk = null;
+  document.getElementById('other-window-backdrop').style.display = 'none';
+  document.getElementById('other-window-popup').style.display = 'none';
+  layerChanged();
+  if (open) showNotice('다른 창을 닫은 뒤 앱을 다시 실행하면 저장 대기를 전송할 수 있습니다');
+  done(open);
+}
+// 로그인 · 사용자 선택 · PIN 잠금 화면이 앞에 있으면 사용자가 질문을 보지 못한 것이므로 답하지 않고 그대로 둡니다.
+function backOtherWindow() {
+  if (['auth-screen', 'user-screen', 'lock-screen'].some(isVisible)) return;
+  answerOtherWindow(true);
+}
+
+// 저장 상태가 바뀔 때마다 부릅니다. 물음의 값은 건수가 그대로인 채로 바뀔 수 있으므로 창이 열려 있으면 항상 다시 읽습니다.
+function refreshSaveScreens(s) {
+  renderFailedCount(s);
+  if (otherWindowAsk) renderOtherWindowCount(s);
+  if (isVisible('asks-sheet')) renderAsks();
+  if (isVisible('failed-sheet')) renderFailed();
 }
 
 // ==================== PIN ====================
@@ -4879,6 +5451,7 @@ function openAddSheet() {
   document.getElementById('f-name').value = '';
   document.getElementById('f-memo').value = '';
   populateCategorySelect();
+  document.getElementById('f-owner-group').style.display = 'none'; // 등록한 사람이 소유자가 됩니다
   document.getElementById('f-addresses').innerHTML = '';
   addAddressRow();
   openSheet('form-sheet');
@@ -4894,7 +5467,8 @@ function openEditSheet(id) {
   document.getElementById('f-memo').value = c.memo || '';
   // 분류가 없거나 목록에 없는 고객사는 「미분류」로 보입니다. 고르지 않은 첫 분류가 저장되지 않게 하기 위함입니다.
   populateCategorySelect(categories.some(k => k.id === c.category) ? c.category : UNCATEGORIZED_ID);
-
+  populateOwnerSelect(ownerOf(c));
+  document.getElementById('f-owner-group').style.display = 'block';
 
   document.getElementById('f-addresses').innerHTML = '';
   (c.addresses || []).forEach(a => addAddressRow(a));
@@ -4909,6 +5483,21 @@ function populateCategorySelect(selected) {
   sel.innerHTML = categories.map(c =>
     `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${c.name}</option>`
   ).join('');
+}
+
+function ownerOf(c) { return StorageRules.isEmpty(c.owner) ? '' : String(c.owner); }
+// 지금 소유자가 두 사람 가운데 하나가 아니면 그 값을 선택지로 더 둡니다. 고르지 않은 소유자가 저장되지 않게 하기 위함입니다.
+function populateOwnerSelect(owner) {
+  const sel = document.getElementById('f-owner');
+  sel.textContent = '';
+  const choices = [...OWNER_NAMES];
+  if (!OWNER_NAMES.has(owner)) choices.push([owner, owner || '지정 없음']);
+  choices.forEach(([value, name]) => {
+    const option = newElement('option', '', name);
+    option.value = value;
+    sel.appendChild(option);
+  });
+  sel.value = owner;
 }
 
 function addContactRow(ct = {}) {
@@ -5098,6 +5687,11 @@ function readForm(form) {
   const category = document.getElementById('f-category').value;
   const shown = categories.some(k => k.id === original.category) ? original.category : UNCATEGORIZED_ID;
   if (!form.original || category !== shown) changes.category = category;
+  // 소유자는 수정 창에서 바꿨을 때만 저장합니다. 상대의 고객사를 수정해도 원래 소유자를 유지합니다.
+  if (form.original) {
+    const owner = document.getElementById('f-owner').value;
+    if (owner !== ownerOf(original)) changes.owner = owner;
+  }
 
   const rows = [], kept = new Set();
   document.querySelectorAll('#f-addresses .addr-wrap').forEach(wrap => {
@@ -6031,8 +6625,10 @@ async function bulkDeleteSelected() {
 }
 
 // ==================== TRASH (휴지통) ====================
-// 휴지통에 한 번에 표시하는 수입니다. 자료는 줄이지 않습니다.
+// 휴지통에 한 번에 표시하는 수입니다. 자료는 줄이지 않습니다. 「더 보기」를 누를 때마다 이만큼 더 표시합니다.
 const TRASH_SHOW_LIMIT = 200;
+let trashShown = TRASH_SHOW_LIMIT;
+function showMoreTrash() { trashShown += TRASH_SHOW_LIMIT; renderTrashBody(); }
 function renderTrashBody() {
   const body = document.getElementById('trash-body');
   const desc = document.getElementById('trash-count-desc');
@@ -6043,7 +6639,7 @@ function renderTrashBody() {
     return;
   }
 
-  const recent = [...trash].sort((a, b) => String(b.deletedAt || '').localeCompare(String(a.deletedAt || ''))).slice(0, TRASH_SHOW_LIMIT);
+  const recent = [...trash].sort((a, b) => String(b.deletedAt || '').localeCompare(String(a.deletedAt || ''))).slice(0, trashShown);
   const more = trash.length > recent.length
     ? `<div style="font-size:12px;color:var(--text2);padding:4px 0;">전체 ${trash.length}건 가운데 최근 ${recent.length}건을 표시합니다</div>` : '';
   body.innerHTML = more + recent.map(t => {
@@ -6062,6 +6658,7 @@ function renderTrashBody() {
       <button class="remove-btn" style="margin-left:4px;" onclick="permanentlyDeleteFromTrash('${t.id}')">−</button>
     </div>`;
   }).join('');
+  if (trash.length > recent.length) body.appendChild(newButton('action-btn secondary wide-btn', '더 보기', showMoreTrash));
 }
 
 async function restoreFromTrash(id) {
@@ -6402,13 +6999,16 @@ function openSheet(id, arg1, arg2, arg3) {
   if (id === 'category-sheet') openCategoryManager();
   if (id === 'history-sheet') renderHistoryBody();
   if (id === 'remind-sheet') renderRemindList();
-  if (id === 'trash-sheet') renderTrashBody();
+  if (id === 'trash-sheet') { trashShown = TRASH_SHOW_LIMIT; renderTrashBody(); }
+  if (id === 'asks-sheet') renderAsks(true);
+  if (id === 'failed-sheet') renderFailed(true);
   if (id === 'settings-sheet') {
     const isOn = localStorage.getItem(PIN_ON_KEY) === '1';
     document.getElementById('pin-toggle').classList.toggle('on', isOn);
     const label = document.getElementById('current-user-label');
     if (label) label.textContent = currentUser === '태일' ? '김태일' : currentUser || '미설정';
     document.getElementById('settings-remind-days').value = localStorage.getItem(REMIND_KEY) || '';
+    renderFailedCount(saveQueue.state());
   }
 }
 
@@ -6491,6 +7091,7 @@ function isVisible(id) {
 // auth-screen(구글 로그인 게이트)은 여기에 일부러 등록하지 않는다 - 뒤로가기로 닫히면
 // 인증을 건너뛰는 셈이 되기 때문이다. user-screen/lock-screen 도 같은 이유로 빠져 있다.
 const SCREEN_LAYERS = [
+  { id: 'other-window-popup', close: () => backOtherWindow() },
   { id: 'exit-confirm-popup', close: () => cancelExitApp() },
   { id: 'generic-confirm-popup', close: () => genericConfirmCancel() },
   { id: 'name-dup-popup', close: () => closeNameDupPopup() },
@@ -6512,6 +7113,8 @@ const SCREEN_LAYERS = [
   { id: 'daily-sheet', close: () => closeDailySheet(), sheet: true },
   { id: 'list-sheet', close: () => closeAllSheets(), sheet: true },
   { id: 'category-sheet', close: () => closeAllSheets(), sheet: true },
+  { id: 'asks-sheet', close: () => closeSheet('asks-sheet'), sheet: true },
+  { id: 'failed-sheet', close: () => closeSheet('failed-sheet'), sheet: true }, // 설정에서 열었으면 설정으로 돌아갑니다
   { id: 'settings-sheet', close: () => closeAllSheets(), sheet: true },
   { id: 'history-sheet', close: () => closeAllSheets(), sheet: true },
   { id: 'remind-sheet', close: () => closeAllSheets(), sheet: true },
@@ -6947,11 +7550,11 @@ function requestSkippedItems() {
   if (showSkippedItems() || skippedTimer) return;
   skippedTimer = setInterval(() => { if (showSkippedItems()) { clearInterval(skippedTimer); skippedTimer = null; } }, 500);
 }
-// 더 기다릴 것이 없으면 true 를 돌려줍니다.
-function showSkippedItems() {
+// 더 기다릴 것이 없으면 true 를 돌려줍니다. asked 는 사용자가 「보기」를 누른 것이며, 기다리지 않고 바로 표시합니다.
+function showSkippedItems(asked) {
   const records = saveQueue.failedList().filter(r => isSkippedRecord(r) && !skippedDismissed.has(r.id));
   if (!records.length && !skippedOnScreen.length) return true;
-  if (!map || activeSaves || !canReplaceScreen() || isVisible('lock-screen') || isVisible('user-screen')) return false;
+  if (!asked && (!map || activeSaves || !canReplaceScreen() || isVisible('lock-screen') || isVisible('user-screen'))) return false;
   const rows = skippedOnScreen.concat(...records.map(skippedRows));
   skippedOnScreen = [];
   skippedShown = records.map(r => r.id);

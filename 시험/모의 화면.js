@@ -183,7 +183,7 @@ class Screen {
     const maps = {
       load: f => { timer(f, 0); },
       LatLng: class { constructor(a, b) { this.a = a; this.b = b; } getLat() { return this.a; } getLng() { return this.b; } },
-      LatLngBounds: class { extend() {} isEmpty() { return false; } }, Size: class {}, Point: class { constructor(x, y) { this.x = x; this.y = y; } }, MarkerImage: class {},
+      LatLngBounds: class { extend() {} isEmpty() { return false; } }, Size: class {}, Point: class { constructor(x, y) { this.x = x; this.y = y; } }, MarkerImage: class { constructor(src) { this.src = src; } },
       Map: class { constructor(el) { while (el.childElementCount < 2) el.appendChild(new Element(doc, 'div')); this.level = 5; } getLevel() { return this.level; } setLevel(v) { this.level = v; } setCenter(p) { this.center = p; } setBounds() {} getCenter() { return this.center; } relayout() {}
         getProjection() { return { pointFromCoords: p => point(p.b * 1000, -p.a * 1000), coordsFromPoint: p => new maps.LatLng(-p.y / 1000, p.x / 1000), containerPointFromCoords: p => point(p.b, p.a) }; } },
       MarkerClusterer: class { addMarkers(ms) { ms.forEach(m => { if (m.pin) me.pins.add(m); }); } clear() { me.pins.clear(); } },

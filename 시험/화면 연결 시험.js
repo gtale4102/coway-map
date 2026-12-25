@@ -38,7 +38,7 @@ const inTrash = (W, id) => W.load().trash.some(c => c.id === id);
 const applies = W => W.requests.filter(r => r.action === 'apply');
 const last = s => s.toasts[s.toasts.length - 1];
 const offline = () => 'offline';
-const WAITING = '저장 대기 중이며 연결되면 자동으로 저장됩니다', ASKING = '상대가 먼저 고친 내용이 있어 확인이 필요합니다';
+const WAITING = '저장 대기 중이며 연결되면 자동으로 저장됩니다', ASKING = '상대방이 먼저 고친 내용이 있어 확인이 필요합니다';
 const ids = list => list.map(x => x.id);
 // 화면으로 돌아왔을 때처럼 새 자료를 조회하게 합니다.
 async function comeBack(W, s, ms) { await W.run(16000); s.doc.fire('visibilitychange'); await W.run(ms === undefined ? 100 : ms); }
@@ -84,6 +84,24 @@ async function saveMemo(W, s, id, v) { await openEdit(W, s, id); s.set('f-memo',
 async function tooLong(W, s, id, text) { await openEdit(W, s, id); s.set('f-memo', text || '가'.repeat(50001)); const t = W.clock.t; s.tap('submitForm()'); await W.run(3000); s.run('closeAllSheets()'); await W.run(100); return t; }
 // 잠금 기능이 없는 기기에 닫힌 창의 저장 대기(c1 의 메모)를 남깁니다.
 async function lockless() { const W = new World(sample()), D = W.device(); D.hasLocks = false; const s = screen(D); await W.run(3000); s.net = offline; await saveMemo(W, s, 'c1', '닫힌 창'); s.die(); return { W, D, s }; }
+// 화면에 넣는 값
+const ODDS = ['<b>굵게</b>', '"><b>x</b>', "');HIT=1;('", '&#39;);HIT=1;(&#39;', '끝\\', 'O\'Brien "큰" & <작은>'];
+const ODD = ODDS.slice(0, 4).concat(ODDS[5], ODDS[4]).join(' '); // 역슬래시로 끝나는 글이 맨 뒤에 옵니다
+const TWICE = /&(lt|gt|amp|quot);/;                                // 두 번 바꾼 값이면 글자로 보입니다
+// 앞의 확인에서 오류가 나도 뒤의 확인이 이어지게 합니다.
+async function part(name, f) { try { await f(); } catch (e) { check(name + ' - 확인을 마침', false, process.env.V ? e.stack : String(e)); } }
+// 목록이 표시되고, 값이 글자 그대로 보이며, 태그가 생기거나 실행되지 않았는지 봅니다.
+function shown(s, name, el, row, count, parts) {
+  const t = el.textContent; same(name + ' - 줄 수', el.querySelectorAll(row).length, count);
+  Object.keys(parts).forEach(k => has(name + ' - ' + k, t, parts[k]));
+  same(name + ' - 태그가 생기지 않음', el.querySelectorAll('b').length, 0); check(name + ' - 두 번 바꾸지 않음', !TWICE.test(t), t); same(name + ' - 실행되지 않음', s.run('typeof HIT'), 'undefined');
+}
+const asPage = (s, text) => { const el = s.doc.createElement('div'); el.innerHTML = text; return el; };
+// 화면의 함수에 넘어간 값을 적고 원래 함수를 이어서 부릅니다. undefined 는 null 과 구분해 적습니다.
+const WATCHED = ['openDetail', 'selectDetailAddress', 'callTel', 'openKakaoNavi', 'splitAddress', 'openQuickLog', 'openEditSheet', 'moveToMarker', 'openRoadview', 'deleteCustomer', 'toggleListFolder', 'toggleListSelect', 'assignSelectedToFolder', 'restoreFromTrash', 'permanentlyDeleteFromTrash', 'selectSearchResultAddr', 'selectDailyCustomer', 'selectOriginCustomer', 'addRouteStop', 'loadRouteFromHistory', 'removeRouteHistory'];
+const watch = s => s.run('var CALLS = [];' + WATCHED.map(f => `{ const old = ${f}; ${f} = (...a) => { CALLS.push(['${f}', ...a.map(x => x === undefined ? '(undefined)' : x)]); return old(...a); }; }`).join(''));
+const calls = s => copy(s.run('CALLS'));
+const hit = (s, el) => { s.run('CALLS.length = 0'); el.fire(el.attrs.onmousedown ? 'mousedown' : 'click'); return calls(s)[0]; };
 // 두 자료가 같은지 표로 봅니다. 순서와 빈 값의 차이는 보지 않습니다.
 const sameData = (a, b) => SR.eq(SR.flatten(a), SR.flatten(b));
 
@@ -461,7 +479,7 @@ const tests = {
     const x = await ready(); x.W.other(setMemo('c1', '상대 메모')); await x.W.run(16000); x.s.readTime = 5000;
     await chooseFile(x.W, x.s, { customers: [{ id: 'c1', memo: '파일 메모' }] }); await x.W.run(1500); x.s.doc.fire('visibilitychange'); await x.W.run(2000);
     same('파일을 읽는 동안에도 화면이 바뀌지 않음', [x.s.customer('c1').memo, x.s.state().stale, x.s.open('import-confirm-popup')], ['메모1', true, false]);
-    check('일부 확인 안내', s.toasts.some(t => t.includes('일부는 상대가 먼저 고쳐 확인이 필요합니다')), s.toasts);
+    check('일부 확인 안내', s.toasts.some(t => t.includes('일부는 상대방이 먼저 고쳐 확인이 필요합니다')), s.toasts);
   },
   '9-7. 가져오기와 다른 저장': async () => {
     { const { W, s } = await ready(); s.geo = () => new Promise(r => { s.found = r; }); await openEdit(W, s, 'c1'); setAddr(s, 0, 'addr', '더미로 새길'); s.tap('submitForm()'); await W.run(100);
@@ -509,7 +527,7 @@ const tests = {
     { const { W, s } = await ready(); await chooseExcel(W, s, excel(s, rows => { rows.forEach(r => { r.메모 = '엑셀 ' + r._고객사ID; }); }));
       W.other(setMemo('c2', '상대 메모')); await applyExcel(W, s);
       same('상대가 고친 고객사만 확인 필요', [onServer(W, 'c1').memo, onServer(W, 'c2').memo, onServer(W, 'c3').memo, s.state().asking], ['엑셀 c1', '상대 메모', '엑셀 c3', 1]);
-      has('확인 필요 안내', s.$('reimport-body').textContent, '상대가 먼저 고친 고객사만 확인이 필요하고, 나머지는 저장됩니다'); }
+      has('확인 필요 안내', s.$('reimport-body').textContent, '상대방이 먼저 고친 고객사만 확인이 필요하고, 나머지는 저장됩니다'); }
     { const { W, s } = await ready(); s.net = offline; await chooseExcel(W, s, excel(s, rows => { rows.filter(r => r._고객사ID === 'c1').forEach(r => { r.메모 = '대기'; }); })); await applyExcel(W, s, 1000);
       has('저장 대기 안내', s.$('reimport-body').textContent, '파일을 다시 가져오지 않아도 됩니다'); check('저장 완료로 안내하지 않음', !s.toasts.includes('가져오기 반영 완료'), s.toasts);
       s.net = null; s.emit('online'); await W.run(3000); same('연결되면 저장', onServer(W, 'c1').memo, '대기'); }
@@ -572,7 +590,7 @@ const tests = {
     const record = id => async (x) => { x.run(`openSheet('daily-sheet', '${id}', '더미', 'a${id.slice(1)}')`); x.run("selectLogType('call')"); x.set('daily-memo', '알림'); x.run('submitDailyLog()'); };
     await say('휴지통 고객사에 이력', trashIt('c1'), record('c1'), '휴지통에 있는 고객사에 컨택 이력을 저장했습니다');
     await say('합쳐진 고객사에 저장', mergeIt('c2', 'c3'), record('c2'), '합쳐진 고객사에 저장했습니다');
-    await say('상대가 수정한 고객사 삭제', setMemo('c2', '상대'), async x => { x.run("deleteCustomer('c2')"); }, '상대가 수정한 내용이 있습니다');
+    await say('상대가 수정한 고객사 삭제', setMemo('c2', '상대'), async x => { x.run("deleteCustomer('c2')"); }, '상대방이 수정한 내용이 있습니다');
     await say('없어진 분류', dropCat('k2'), async (x, W2) => { await openEdit(W2, x, 'c1'); x.set('f-category', 'k2'); x.tap('submitForm()'); }, '「미분류」로 바꾸었습니다');
     await say('없어진 폴더', (d, i) => { d.manualFolders = d.manualFolders.filter(f => f.id !== 'f2'); i.f2 = { del: true }; }, async x => { pick(x, 'c1'); x.run('openFolderPicker()'); x.run("assignSelectedToFolder('f2')"); }, '폴더 미지정으로 바꾸었습니다');
     const d = await ready(); d.s.run("customers = customers.filter(c => c.id !== 'c1'); saveScreen({}, '수정되었습니다')"); await d.W.run(6000);
@@ -635,10 +653,20 @@ const tests = {
       await comeBack(W, s, 3000); s.at = () => {};
       same('묻지 않고 덮지 않음', [pressed, onServer(W, 'c1').memo, s.open('asks-sheet'), askRows(s)[0][1], picked(s)[0]], [1, '상대1 다시', true, '상대방 수정 내용: 상대1 다시', [null]]);
       check('다시 선택하라고 안내', s.toasts.some(t => t.includes('변경된 내용을 확인한 뒤 다시 선택해주세요')), s.toasts); }
-    { // 상대가 고치지 않았어도 조회하면 rev 가 바뀌는 물음
-      const { W, s } = await ready(); s.net = a => a === 'load' ? 'offline' : null; await openEdit(W, s, 'c1'); W.other(trashIt('c1')); s.set('f-memo', '내 메모'); s.tap('submitForm()'); await W.run(3000); s.run('closeAllSheets()'); s.tap('tapSaveStatus()'); choose(s, 0, 0, 'mine'); s.net = null; await comeBack(W, s, 40000);
-      same('선택을 비우되 상대가 수정했다고 하지 않음', [picked(s), askText(s).includes('다시 수정했습니다'), askText(s).includes('서버의 자료를 새로 조회했습니다')], [[[null]], false, true]);
-      choose(s, 0, 0, 'mine'); s.tap('confirmAsks()'); await W.run(3000); same('다시 선택하면 저장', [isLive(W, 'c1'), onServer(W, 'c1').memo], [true, '내 메모']); }
+    const lost = async () => {
+      const { W, s } = await ready(); s.net = a => a === 'load' ? 'offline' : null; await openEdit(W, s, 'c1'); W.other(trashIt('c1')); s.set('f-memo', '내 메모'); s.tap('submitForm()'); await W.run(3000); s.run('closeAllSheets()'); s.tap('tapSaveStatus()'); choose(s, 0, 0, 'mine'); s.net = null; return { W, s };
+    };
+    { // 상대가 고치지 않았으면 새로 조회해도 선택을 유지합니다.
+      const { W, s } = await lost(); await comeBack(W, s, 40000);
+      same('선택이 유지되고 안내하지 않음', [picked(s), askText(s).includes('다시 수정했습니다'), askText(s).includes('서버의 자료를 새로 조회했습니다')], [[['mine']], false, false]);
+      s.tap('confirmAsks()'); await W.run(3000); same('다시 선택하지 않고 확인하면 저장', [isLive(W, 'c1'), onServer(W, 'c1').memo], [true, '내 메모']); }
+    { // 물음의 내용은 같고 rev 만 달라진 때
+      const { s } = await two(); choose(s, 0, 0, 'mine'); choose(s, 1, 0, 'mine'); s.run("{ const asks = saveQueue.asks; saveQueue.asks = () => asks().map((a, i) => i ? a : Object.assign({}, a, { rev: a.rev + '-다시' })); } renderAsks()");
+      same('rev 만 다름 - 선택을 비우고 새로 조회했다고 안내', [picked(s), cards(s).map(c => c.textContent.includes(s.run('ASK_RESET_TEXT'))), askText(s).includes('다시 수정했습니다')], [[[null], ['mine']], [true, false], false]); }
+    { // 같은 물음에서 상대가 복원하고 고친 뒤 다시 휴지통으로 이동
+      const { W, s } = await lost(); W.other((d, i, c) => { const x = c('c1'); d.trash = d.trash.filter(y => y !== x); delete x.deletedAt; d.customers.push(x); }); W.other(setMemo('c1', '상대 새 메모')); W.other(trashIt('c1')); const n = applies(W).length, memo = () => s.run('saveQueue.asks()')[0].items[0].currentRow.memo, before = memo(); await comeBack(W, s, 40000);
+      same('상대가 고치고 다시 이동 - 물음이 새 값으로 바뀌고 알림', [before, memo(), askText(s).includes('상대방이 다시 수정했습니다')], ['메모1', '상대 새 메모', true]); same('상대가 고치고 다시 이동 - 선택이 비워짐', [cards(s).length, picked(s).flat().filter(Boolean)], [1, []]);
+      s.tap('confirmAsks()'); await W.run(3000); same('상대가 고치고 다시 이동 - 묻지 않고 덮지 않음', [inTrash(W, 'c1'), onServer(W, 'c1').memo, applies(W).length, s.state().asking], [true, '상대 새 메모', n, 1]); }
     { // 서버에서만 바뀐 때에는 서버가 다시 어긋남을 알림
       const { W, s } = await two(); choose(s, 0, 0, 'mine'); W.other(setMemo('c1', '상대1 다시')); s.tap('confirmAsks()'); await W.run(3000);
       same('상대의 새 값을 덮지 않고 다시 물음', [onServer(W, 'c1').memo, s.state().asking, askRows(s)[0][1], picked(s)[0]], ['상대1 다시', 2, '상대방 수정 내용: 상대1 다시', [null]]); }
@@ -774,8 +802,10 @@ const tests = {
     const { W, s } = await ready(d), rows = () => s.doc.querySelectorAll('#trash-body .contact-row').length, more = () => buttons(s.$('trash-body'), '더 보기').length;
     s.run("openSheet('trash-sheet')"); same('처음', [rows(), more()], [200, 1]); has('안내', s.$('trash-body').textContent, '전체 450건 가운데 최근 200건을 표시합니다');
     press(s, s.$('trash-body'), '더 보기'); same('한 번', [rows(), more()], [400, 1]);
-    s.tap("restoreFromTrash('t300')"); await W.run(4000); same('복원', [isLive(W, 't300'), rows(), more()], [true, 400, 1]);
-    s.tap("permanentlyDeleteFromTrash('t301')"); await W.run(4000); same('영구 삭제', [W.load().trash.length, inTrash(W, 't301'), rows()], [448, false, 400]);
+    // 휴지통 목록에서 그 번호의 줄에 있는 단추를 누릅니다.
+    const inRow = (id, text) => press(s, s.doc.querySelectorAll('#trash-body .contact-row').find(r => r.querySelectorAll('button').some(b => b.dataset.id === id)), text);
+    inRow('t300', '복원'); await W.run(4000); same('복원', [isLive(W, 't300'), rows(), more()], [true, 400, 1]);
+    inRow('t301', '−'); await W.run(4000); same('영구 삭제', [W.load().trash.length, inTrash(W, 't301'), rows()], [448, false, 400]);
     press(s, s.$('trash-body'), '더 보기'); same('두 번', [rows(), more()], [448, 0]);
     s.run("closeAllSheets(); openSheet('trash-sheet')"); same('다시 엶', rows(), 200);
     const e = await ready(d); e.s.run("openSheet('trash-sheet')"); press(e.s, e.s.$('trash-body'), '더 보기'); press(e.s, e.s.$('trash-body'), '더 보기'); same('450건 모두', [e.s.doc.querySelectorAll('#trash-body .contact-row').length, buttons(e.s.$('trash-body'), '더 보기').length], [450, 0]);
@@ -834,6 +864,238 @@ const tests = {
     D.map.set(SQ.PREFIX + 'failed_x', '{깨진' + odd); await openEdit(W, s, 'c1'); s.set('f-memo', odd + '가'.repeat(50001)); s.tap('submitForm()'); await W.run(3000); s.run("closeAllSheets(); openSheet('failed-sheet')");
     const t = s.$('failed-list').textContent; ['이름' + odd, '메모: ' + odd, '{깨진' + odd].forEach(p => has('저장하지 못한 내용', t, p)); same('저장하지 못한 내용 - 태그가 생기지 않음', s.$('failed-sheet').querySelectorAll('b').length, 0);
     s.tap('downloadWaiting()', 'failed-sheet'); s.tap('genericConfirmOk()'); ['이름' + odd, '나' + odd, '{깨진' + odd].forEach(p => has('내려받은 파일', s.download.text, p));
+  },
+  '24. 글자 그대로 표시 - 모든 화면': async () => {
+    const N = n => '이름' + n + ODD, when = v => '2026-' + v, box = (s, id) => s.$(id);
+    const make = async () => {
+      const a = (id, more) => addr(id, Object.assign({ label: '구분' + id + ODD, address: '주소' + id + ODD, detail: '상세' + id + ODD, contactName: '담당' + id + ODD, contactPhone: '010-1111-1111' + ODD }, more));
+      const l = (id, type, date, more) => log(id, Object.assign({ type, date, memo: '이력' + id + ODD }, more));
+      const c = (n, more) => customer(n, Object.assign({ name: N(n), memo: '메모' + n + ODD, addresses: [a('a' + n, { lat: 37 + n, lng: 127 + n })], logs: [] }, more));
+      return ready({
+        customers: [
+          c(1, { addresses: [a('a1', { lat: 37.5, lng: 127.1 }), a('b1', { label: '', lat: 35.2, lng: 129 })], logs: [l('l1', 'visit', when('방문' + ODD)), l('m1', 'call', when('전화' + ODD)), l('n1', 'sms', when('메시지' + ODD))] }),
+          c(2, { category: 'k2', addresses: [a('a2', { lat: 37.5, lng: 127.1 })] }),
+          c(3, { name: N(3), logs: [l('l3', 'visit', when('묶음' + ODD))] }), c(4, { name: N(3), addresses: [a('a4', { label: '', lat: 41, lng: 131 })] }),
+          c(5, { manualFolderId: 'f1' }), c(6, { logs: [l('l6', 'visit', '2026-11-01')] })
+        ],
+        categories: [{ id: 'k1', name: '분류1' + ODD, color: '#111111' }, { id: 'k2', name: '분류2' + ODD, color: '#222222' }, { id: 'cuc', name: '미분류', color: '#9ca3af' }],
+        manualFolders: [{ id: 'f1', name: '폴더1' + ODD }],
+        routeHistory: [{ id: 'r1', label: '경로' + ODD, origin: { lat: 37.5, lng: 127.1 }, stops: [{ id: 'c1', name: '경유' + ODD }], savedAt: '2026-12-20T00:00:00.000Z' }],
+        trash: [c(8, { deletedAt: '"><b>x</b>' })]
+      });
+    };
+    // [화면, 여는 방법, 요소, 줄, 줄 수, 보여야 하는 글자]
+    const K1 = '분류1' + ODD, K2 = '분류2' + ODD, list = s => { s.run("openSheet('list-sheet')"); s.run(`toggleListFolder('mfolder_f1'); toggleListFolder(${js('folder_' + encodeURIComponent(N(3)))})`); };
+    const cases = [
+      ['지도 범례', s => s.run('renderLegend()'), 'legend-bar', '.legend-chip', 4, { 분류: K1, '둘째 분류': K2 }],
+      ['같은 주소 핀의 선택 창', s => s.run('openMergedChooser(customers.slice(0, 2).map(c => ({ c, addr: c.addresses[0] })))'), 'merged-pin-list', '.contact-row', 2, { 이름: N(1) + ' (구분a1' + ODD + ')', '둘째 이름': N(2) }],
+      ['상세(주소 여러 개)', s => s.run("openDetail('c1')"), 'detail-sheet', '.log-row', 3, { 이름: N(1), 분류: K1, 메모: '메모1' + ODD, 구분: '구분a1' + ODD, 주소: '주소b1' + ODD, 상세주소: '상세a1' + ODD, 담당자: '담당b1' + ODD, 연락처: '010-1111-1111' + ODD, '이력 날짜': when('전화' + ODD), '이력 메모': '이력n1' + ODD }],
+      ['상세(주소 1개)', s => s.run("openDetail('c2')"), 'detail-sheet', '.contact-stat', 3, { 이름: N(2), 분류: K2, 메모: '메모2' + ODD, 구분: '구분a2' + ODD, 주소: '주소a2' + ODD }],
+      ['수정 창의 분류', async (s, W) => openEdit(W, s, 'c1'), 'f-category', 'option', 3, { 분류: K1, '둘째 분류': K2 }],
+      ['오늘 기록', s => { s.run("openSheet('daily-sheet')"); s.set('daily-date-input', '2026-11-01'); s.run('renderTodayLogs()'); }, 'today-logs', '.log-row', 1, { 이름: N(6), 메모: '이력l6' + ODD }],
+      ['목록', list, 'list-body', '.list-item-row', 6, { 이름: N(1), '구분과 주소': '구분a1' + ODD + ' · 주소b1' + ODD, '최근 날짜': '최근: ' + when('전화' + ODD), 분류: K2, 폴더: '폴더1' + ODD, '폴더의 고객사': N(5), '같은 이름 묶음': N(3), '묶음의 최근 날짜': '최근 컨택: ' + when('묶음' + ODD), '묶음의 구분': '구분a3' + ODD, '묶음의 주소': '주소a4' + ODD, '묶음의 분류와 담당자': K1 + ' · 담당a3' + ODD }],
+      ['목록(선택 모드)', s => { list(s); s.run('listSelectMode = true; renderListBody()'); }, 'list-body', '.list-item-checkbox', 6, { 이름: N(1), 묶음: N(3) }],
+      ['폴더 이동', s => { pick(s, 'c1'); s.run('openFolderPicker()'); }, 'folder-picker-list', 'button', 1, { 폴더: '📁 폴더1' + ODD }],
+      ['병합 확인', s => { pick(s, 'c1', 'c2'); s.run('openMergeConfirm()'); }, 'merged-pin-list', 'input', 2, { '이름 목록': `"${N(1)}", "${N(2)}"의`, '기준 이름': `이력이 "${N(1)}" 하나로`, '분류와 이름': K1 + ' (' + N(1) + ')', '둘째 분류': K2 + ' (' + N(2) + ')' }],
+      ['휴지통', s => s.run("openSheet('trash-sheet')"), 'trash-body', '.contact-row', 1, { 이름: N(8), '분류와 삭제일': K1 + ' · 삭제일: "><b>x</b>' }],
+      ['검색 결과', s => { s.set('search-input', '이름'); s.run('onSearch()'); }, 'search-results', '.result-item', 8, { '주소 여러 개': N(1), 구분: '📍 구분a1' + ODD, 주소: '📍 주소b1' + ODD, '주소 1개': N(2), '주소 1개의 구분': '구분a2' + ODD, '주소 1개의 주소': '주소a4' + ODD }],
+      ['검색 표시줄', s => { s.set('search-input', '찾기' + ODD); s.run('applyMapSearchFilter()'); }, 'map-search-chip', 'button', 1, { 검색어: '"' + ('찾기' + ODD).toLowerCase() + '" 검색' }],
+      ['컨택 기록의 고객사 검색', s => { s.run("openSheet('daily-sheet')"); s.set('daily-search', '이름'); s.run('filterDailyCustomers()'); }, 'daily-search-results', '[onmousedown]', 7, { '주소 여러 개': N(1) + ' · 2개 주소', 구분: '└ 구분a1' + ODD, 주소: '└ 주소b1' + ODD, '주소 1개': N(2) }],
+      ['컨택 기록의 주소 선택', s => { s.run("openSheet('daily-sheet')"); s.run("selectDailyCustomer('c1', customers[0].name, null)"); }, 'daily-address-select', 'option', 2, { 구분: '구분a1' + ODD, 주소: '주소b1' + ODD }],
+      ['전체 이력(날짜순)', s => s.run("openSheet('history-sheet'); setHistorySort('date')"), 'history-body', '.log-row', 5, { 이름: N(1), 날짜: when('방문' + ODD), 메모: '이력n1' + ODD }],
+      ['전체 이력(고객사순)', s => s.run("openSheet('history-sheet'); setHistorySort('customer')"), 'history-body', '.log-row', 5, { 이름: N(1) + '\n', 날짜: when('방문' + ODD), 메모: '이력n1' + ODD }],
+      ['컨택 리마인드', s => s.run("openSheet('remind-sheet')"), 'remind-list', '.contact-row', 1, { 이름: N(6), 날짜: '마지막 컨택: 2026-11-01 (' }],
+      ['출발지 검색', s => { s.set('origin-customer-search', '이름'); s.run('filterOriginCustomers()'); }, 'origin-customer-results', '[onmousedown]', 7, { '이름과 구분': N(1) + ' (구분a1' + ODD + ')' }],
+      ['경유지 선택', s => { s.set('route-picker-search', ''); s.run('renderRoutePicker()'); }, 'route-picker-list', '.route-stop-row', 8, { '주소 1개': N(2) + ' (구분a2' + ODD + ')', '주소 여러 개': N(1) + '\n', 구분: '구분a1' + ODD + '\n' }],
+      ['경유지 목록', s => s.run("addRouteStop('c1', 0, '37.5', '127.1', customers[0].name)"), 'route-stops', '.route-stop-row', 1, { 이름: N(1) }],
+      ['최근 경로', s => s.run('renderRouteHistory()'), 'route-history', '.route-hist-label', 1, { 경로: '경로' + ODD }]
+    ];
+    for (const [name, open, id, row, count, parts] of cases) await part(name, async () => { const { W, s } = await make(); await open(s, W); await W.run(300); shown(s, name, box(s, id), row, count, parts); });
+    await part('상세의 최종 날짜', async () => { const { s } = await make(); s.run("openDetail('c1')"); s.doc.querySelectorAll('#detail-body .contact-stat-value').forEach((x, i) => { const t = ['방문', '전화', '메시지'][i]; same('상세의 최종 날짜 - ' + t, x.textContent, t + ODD); }); });
+    await part('리마인드의 날짜', async () => { // 형식은 맞지 않으나 날짜로 읽히는 값입니다. 괄호 안은 날짜로 읽지 않습니다.
+      const { W, s } = await make(); W.other((d, i, c) => { c('c6').logs[0].date = '2026-11-01 (<b>x</b>)'; }); await comeBack(W, s, 3000); s.run("openSheet('remind-sheet')"); shown(s, '리마인드의 날짜', box(s, 'remind-list'), '.contact-row', 1, { 날짜: '마지막 컨택: 2026-11-01 (<b>x</b>) (' }); });
+    await part('분류 관리', async () => { const { s } = await make(); s.run("openSheet('category-sheet')"); same('분류 관리 - 입력 칸의 이름', s.doc.querySelectorAll('.category-name-input').map(x => x.value), [K1, K2, '미분류']); shown(s, '분류 관리', box(s, 'category-list'), '.category-row', 3, {}); });
+  },
+  '24-1. 값이 든 단추의 동작': async () => {
+    const press1 = (s, id, code, text) => { const el = s.$(id).all().find(n => (n.attrs.onclick || n.attrs.onmousedown || '').includes(code) && (!text || n.textContent.includes(text))); if (!el) throw new Error('누를 것이 없음: ' + code); return hit(s, el); };
+    for (const v of ODDS) {
+      const x = t => t + v, name = n => x('이름' + n), tag = '[' + v + '] ';
+      const a = (id, more) => addr(x(id), Object.assign({ label: '', address: x('주소' + id), contactPhone: x('010-1111-1111') }, more));
+      const c = (n, more) => customer(n, Object.assign({ id: x('c' + n), name: name(n), category: x('k1'), addresses: [a('a' + n, { lat: 30 + n, lng: 120 + n })], logs: [] }, more));
+      const l = (n, a1) => log(x('l' + n), { addressId: a1 && x(a1), date: '2026-11-0' + n });
+      const make = () => ready({
+        customers: [c(1, { addresses: [a('a1', { lat: 31, lng: 121 }), a('b1', { lat: 35.2, lng: 129 })], logs: [l(1, 'a1')] }), c(2, { category: 'cuc', logs: [l(2)] }), c(3, { addresses: [] }), c(4), c(5, { name: name(4) }), c(6, { manualFolderId: x('f1') })],
+        categories: [{ id: x('k1'), name: '분류1', color: '#111111' }, { id: 'cuc', name: '미분류', color: '#9ca3af' }], manualFolders: [{ id: x('f1'), name: '폴더1' }],
+        routeHistory: [{ id: x('r1'), label: '경로1', origin: { lat: 37.5, lng: 127.1 }, stops: [{ id: x('c2'), name: name(2), lat: 32, lng: 122 }], savedAt: '2026-12-20T00:00:00.000Z' }], trash: [c(8, { deletedAt: '2026-12-20T00:00:00.000Z' }), c(9, { deletedAt: '2026-12-19T00:00:00.000Z' })]
+      });
+      // [동작, 여는 방법, 누를 요소를 찾아 누름, 넘어간 값, 누른 뒤의 상태, 기대]
+      const detail = (id, a1) => s => s.run(`openDetail(${js(x(id))}, null, ${js(a1 ? x(a1) : null)})`), find = q => s => { s.set('search-input', q); s.run('onSearch()'); };
+      const daily = s => { s.run("openSheet('daily-sheet')"); s.set('daily-search', '이름'); s.run('filterDailyCustomers()'); }, picker = s => { s.set('route-picker-search', ''); s.run('renderRoutePicker()'); };
+      const listed = s => s.run("openSheet('list-sheet')"), select = s => { listed(s); s.run(`listFolderState[${js('folder_' + encodeURIComponent(name(4)))}] = true; listSelectMode = true; renderListBody()`); };
+      const title = s => s.$('detail-title').textContent, center = s => s.run('[map.center.a, map.center.b]'), checked = s => s.run('[...selectedListIds]'), stop = s => s.run('routeStops.map(r => [r.id, r.name, r.lat, r.lng])'), href = s => s.run('location.href');
+      const chooser = drop => s => s.run(`openMergedChooser([{ c: customers[0], addr: Object.assign({}, customers[0].addresses[1], ${drop ? '{ id: undefined }' : '{}'}) }])`);
+      const nth = (id, n, more) => s => hit(s, s.$(id).all().filter(e => e.attrs.onclick || e.attrs.onmousedown).filter(more || (() => true))[n]);
+      const cases = [
+        ['같은 주소 핀의 선택 창', chooser(false), nth('merged-pin-list', 0), ['openDetail', x('c1'), null, x('b1')], s => [title(s), s.run('detailSelectedAddrId')], [name(1), x('b1')]],
+        ['같은 주소 핀의 선택 창(주소 번호 없음)', chooser(true), nth('merged-pin-list', 0), ['openDetail', x('c1'), null, null], s => [title(s), s.run('detailSelectedAddrId')], [name(1), null]],
+        ['상세 - 주소 선택', detail('c1'), nth('detail-body', 0, e => /selectDetailAddress\((?!null)/.test(e.attrs.onclick)), ['selectDetailAddress', x('a1')], s => s.run('detailSelectedAddrId'), x('a1')],
+        ['상세 - 전화', detail('c1'), s => press1(s, 'detail-body', 'callTel'), ['callTel', x('01011111111')], href, 'tel:' + x('01011111111')],
+        ['상세 - 길찾기', detail('c1'), s => press1(s, 'detail-body', 'openKakaoNavi'), ['openKakaoNavi', x('주소a1')], href, 'https://map.kakao.com/?q=' + encodeURIComponent(x('주소a1'))],
+        ['상세 - 주소 분리', detail('c1'), s => press1(s, 'detail-body', 'splitAddress'), ['splitAddress', x('c1'), x('a1')], (s, W) => byName(W.load(), name(1)).map(y => ids(y.addresses)).sort(), [[x('a1')], [x('b1')]].sort()],
+        ['상세 - 컨택 기록', detail('c1'), s => press1(s, 'detail-body', 'openQuickLog'), ['openQuickLog', x('c1'), null], s => [s.$('daily-customer').value, s.$('daily-search').value], [x('c1'), name(1)]],
+        ['상세 - 컨택 기록(주소 선택)', detail('c1', 'b1'), s => press1(s, 'detail-body', 'openQuickLog'), ['openQuickLog', x('c1'), x('b1')], s => [s.$('daily-customer').value, s.$('daily-address-select').value], [x('c1'), x('b1')]],
+        ['상세 - 수정', detail('c1'), s => press1(s, 'detail-body', 'openEditSheet'), ['openEditSheet', x('c1')], s => [s.$('f-name').value, s.$('f-category').value], [name(1), x('k1')]],
+        ['상세 - 지도에서 보기', detail('c1'), s => press1(s, 'detail-body', 'moveToMarker'), ['moveToMarker', x('c1'), null], s => s.open('detail-sheet'), false],
+        ['상세 - 지도에서 보기(주소 선택)', detail('c1', 'b1'), s => press1(s, 'detail-body', 'moveToMarker'), ['moveToMarker', x('c1'), x('b1')], center, [35.2, 129]],
+        ['상세 - 로드뷰', detail('c2'), s => press1(s, 'detail-body', 'openRoadview'), ['openRoadview', x('c2')], s => href(s).startsWith('https://map.kakao.com/link/roadview/32,122'), true],
+        ['상세 - 삭제', detail('c2'), s => press1(s, 'detail-body', 'deleteCustomer'), ['deleteCustomer', x('c2')], (s, W) => [isLive(W, x('c2')), inTrash(W, x('c2'))], [false, true]],
+        ['목록 - 폴더 열기', listed, s => press1(s, 'list-body', 'toggleListFolder', '폴더1'), ['toggleListFolder', x('mfolder_f1')], s => s.$('list-body').textContent.includes(name(6)), true],
+        ['목록 - 폴더 열기(화살표)', listed, nth('list-body', 1, e => e.attrs.onclick.includes('toggleListFolder')), ['toggleListFolder', x('mfolder_f1')], s => s.$('list-body').textContent.includes(name(6)), true],
+        ['목록 - 같은 이름 묶음', listed, nth('list-body', 2, e => e.attrs.onclick.includes('toggleListFolder')), ['toggleListFolder', 'folder_' + encodeURIComponent(name(4))], s => s.doc.querySelectorAll('#list-body .list-item-row').length, 5],
+        ['목록 - 고객사 열기', listed, s => { s.run('CALLS.length = 0'); s.doc.querySelectorAll('#list-body .list-item-row')[1].click(); return calls(s)[0]; }, ['openDetail', x('c2'), 'list'], title, name(2)],
+        ['목록 - 선택', select, nth('list-body', 0, e => e.attrs.onclick.includes('toggleListSelect')), ['toggleListSelect', x('c1')], checked, [x('c1')]],
+        ['목록 - 묶음 안에서 선택', select, nth('list-body', 4, e => e.attrs.onclick.includes('toggleListSelect')), ['toggleListSelect', x('c5')], checked, [x('c5')]],
+        ['폴더 이동 - 이름', s => { pick(s, x('c1')); s.run('openFolderPicker()'); }, nth('folder-picker-list', 0), ['assignSelectedToFolder', x('f1')], (s, W) => onServer(W, x('c1')).manualFolderId, x('f1')],
+        ['폴더 이동 - 단추', s => { pick(s, x('c1')); s.run('openFolderPicker()'); }, nth('folder-picker-list', 1), ['assignSelectedToFolder', x('f1')], (s, W) => onServer(W, x('c1')).manualFolderId, x('f1')],
+        ['휴지통 - 복원', s => s.run("openSheet('trash-sheet')"), s => press1(s, 'trash-body', 'restoreFromTrash'), ['restoreFromTrash', x('c8')], (s, W) => [isLive(W, x('c8')), inTrash(W, x('c9'))], [true, true]],
+        ['휴지통 - 영구 삭제', s => s.run("openSheet('trash-sheet')"), s => press1(s, 'trash-body', 'permanentlyDeleteFromTrash'), ['permanentlyDeleteFromTrash', x('c8')], (s, W) => ids(W.load().trash), [x('c9')]],
+        ['검색 결과 - 주소 여러 개', find('이름1'), s => press1(s, 'search-results', 'selectSearchResultAddr', x('주소b1')), ['selectSearchResultAddr', x('c1'), x('b1')], center, [35.2, 129]],
+        ['검색 결과 - 주소 1개', find('이름2'), s => press1(s, 'search-results', 'selectSearchResultAddr'), ['selectSearchResultAddr', x('c2'), x('a2')], center, [32, 122]],
+        ['검색 결과 - 주소 없음', find('이름3'), s => press1(s, 'search-results', 'selectSearchResultAddr'), ['selectSearchResultAddr', x('c3'), ''], s => s.$('search-input').value, ''],
+        ['컨택 기록의 고객사 검색 - 주소 여러 개', daily, s => press1(s, 'daily-search-results', 'selectDailyCustomer', x('주소b1')), ['selectDailyCustomer', x('c1'), name(1), x('b1')], s => [s.$('daily-customer').value, s.$('daily-search').value, s.$('daily-address-select').value], [x('c1'), name(1), x('b1')]],
+        ['컨택 기록의 고객사 검색 - 주소 1개', daily, s => press1(s, 'daily-search-results', 'selectDailyCustomer', name(2)), ['selectDailyCustomer', x('c2'), name(2), x('a2')], s => [s.$('daily-customer').value, s.$('daily-search').value], [x('c2'), name(2)]],
+        ['컨택 기록의 고객사 검색 - 주소 없음', daily, s => press1(s, 'daily-search-results', 'selectDailyCustomer', name(3)), ['selectDailyCustomer', x('c3'), name(3), null], s => s.$('daily-customer').value, x('c3')],
+        ['전체 이력(날짜순)', s => s.run("openSheet('history-sheet'); setHistorySort('date')"), nth('history-body', 0), ['openDetail', x('c2')], s => [title(s), s.open('history-sheet')], [name(2), false]],
+        ['전체 이력(고객사순)', s => s.run("openSheet('history-sheet'); setHistorySort('customer')"), nth('history-body', 0), ['openDetail', x('c1')], s => [title(s), s.open('history-sheet')], [name(1), false]],
+        ['컨택 리마인드', s => s.run("openSheet('remind-sheet')"), nth('remind-list', 1), ['openDetail', x('c2')], s => [title(s), s.open('remind-sheet')], [name(2), false]],
+        ['출발지 검색', s => { s.set('origin-customer-search', '이름1'); s.run('filterOriginCustomers()'); }, nth('origin-customer-results', 1), ['selectOriginCustomer', 35.2, 129, name(1)], s => [s.run('customOrigin'), s.$('origin-customer-search').value], [{ lat: 35.2, lng: 129, label: name(1) }, name(1)]],
+        ['경유지 선택 - 주소 1개', picker, s => press1(s, 'route-picker-list', 'addRouteStop', name(2)), ['addRouteStop', x('c2'), 0, '32', '122', name(2)], stop, [[x('c2'), name(2), 32, 122]]],
+        ['경유지 선택 - 주소 여러 개', picker, nth('route-picker-list', 1, e => e.attrs.onclick.includes('addRouteStop')), ['addRouteStop', x('c1'), 1, '35.2', '129', name(1) + ' (주소2)'], stop, [[x('c1'), name(1) + ' (주소2)', 35.2, 129]]],
+        ['최근 경로 - 불러오기', s => s.run('renderRouteHistory()'), s => press1(s, 'route-history', 'loadRouteFromHistory'), ['loadRouteFromHistory', x('r1')], stop, [[x('c2'), name(2), 32, 122]]],
+        ['최근 경로 - 삭제', s => s.run('renderRouteHistory()'), s => press1(s, 'route-history', 'removeRouteHistory'), ['removeRouteHistory', x('r1')], (s, W) => W.load().routeHistory.length, 0]
+      ];
+      for (const [what, open, act, args, see, want] of cases) await part(tag + what, async () => {
+        const { W, s } = await make(); watch(s); await open(s, W); await W.run(50); const got = act(s); await W.run(3000);
+        same(tag + what + ' - 실행되지 않음', s.run('typeof HIT'), 'undefined'); same(tag + what + ' - 넘어간 값', got, args); same(tag + what + ' - 동작', see(s, W), want);
+      });
+      await part(tag + '밀어서 본 경로', async () => { const { s } = await make(); watch(s); s.run('renderRouteHistory()'); const el = s.doc.querySelectorAll('.route-hist-label')[0]; el.dataset.dragMoved = '1'; same(tag + '밀어서 본 경로는 불러오지 않음', [hit(s, el), el.dataset.dragMoved], [undefined, '']); });
+      await part(tag + '번호를 값으로 넣는 곳', async () => {
+        const { s } = await make(); s.run("openSheet('list-sheet')"); same(tag + '목록 줄의 번호', [s.doc.querySelectorAll('.list-item-row').map(r => r.dataset.cid), s.doc.querySelectorAll('.manual-folder-header').map(r => r.dataset.folderId)], [[x('c1'), x('c2'), x('c3')], [x('f1')]]);
+        pick(s, x('c1'), x('c2')); s.run('openMergeConfirm()'); same(tag + '병합의 분류 번호', s.doc.querySelectorAll('#merged-pin-list input').map(i => i.value), [x('k1'), 'cuc']); });
+    }
+  },
+  '24-2. 분류 색상': async () => {
+    const COLORS = ['red"><b>x</b>', 'red;x', '', '#abc', '#A1B2C3'], WANT = ['#8b91b5', '#8b91b5', '#8b91b5', '#abc', '#A1B2C3'];
+    const make = async () => ready({
+      customers: COLORS.map((_, i) => customer(i + 1, { category: 'k' + i, addresses: [addr('a' + (i + 1), { lat: 31 + i, lng: 121 + i }), addr('b' + (i + 1), { lat: 41 + i, lng: 131 + i })], logs: [log('l' + (i + 1), { date: '2026-12-0' + (9 - i) })] })),
+      categories: COLORS.map((color, i) => ({ id: 'k' + i, name: '분류' + i, color })).concat({ id: 'cuc', name: '미분류', color: '#9ca3af' }),
+      manualFolders: [], routeHistory: [], trash: COLORS.map((_, i) => customer(i + 11, { category: 'k' + i, addresses: [], logs: [], deletedAt: '2026-12-0' + (9 - i) + 'T00:00:00.000Z' }))
+    });
+    const dots = (id, sel) => s => s.$(id).querySelectorAll(sel || '.legend-dot').map(d => d.style.background);
+    const each = f => s => COLORS.map((_, i) => f(s, i)), all = ids(COLORS.map((_, i) => ({ id: 'c' + (i + 1) })));
+    const cases = [
+      ['지도 범례', () => {}, s => dots('legend-bar')(s).slice(1, 6)], ['지도 범례의 테두리와 글자', () => {}, s => s.doc.querySelectorAll('#legend-bar .legend-chip').slice(1, 6).map(c => c.style.borderColor === c.style.color ? c.style.color : [c.style.borderColor, c.style.color])],
+      ['같은 주소 핀의 선택 창', s => s.run('openMergedChooser(customers.map(c => ({ c, addr: c.addresses[0] })))'), s => s.doc.querySelectorAll('#merged-pin-list .contact-row').map(r => r.children[0].style.background)],
+      ['상세', () => {}, each((s, i) => { s.run(`openDetail('c${i + 1}')`); return dots('detail-body')(s)[0]; })], ['상세의 테두리와 글자', () => {}, each((s, i) => { s.run(`openDetail('c${i + 1}')`); const b = s.doc.querySelectorAll('.customer-badge')[0]; return b.style.borderColor === b.style.color ? b.style.color : [b.style.borderColor, b.style.color]; })],
+      ['상세의 선택한 주소', () => {}, each((s, i) => { s.run(`openDetail('c${i + 1}', null, 'a${i + 1}')`); return s.$('detail-body').all().find(n => /^padding:10px; margin-bottom:6px/.test(n.attrs.style || '')).style.border.replace('1px solid ', ''); })],
+      ['목록', s => s.run("openSheet('list-sheet')"), dots('list-body')], ['목록의 같은 이름 묶음', s => s.run("customers.forEach(c => { c.name = '같은 이름'; }); openSheet('list-sheet'); toggleListFolder('folder_' + encodeURIComponent('같은 이름'))"), dots('list-body')],
+      ['병합 확인', s => { pick(s, ...all); s.run('openMergeConfirm()'); }, dots('merged-pin-list')], ['휴지통', s => s.run("openSheet('trash-sheet')"), dots('trash-body')],
+      ['검색 결과(주소 여러 개)', s => { s.set('search-input', '더미'); s.run('onSearch()'); }, dots('search-results')], ['검색 결과(주소 1개)', s => { s.run('customers.forEach(c => { c.addresses.length = 1; })'); s.set('search-input', '더미'); s.run('onSearch()'); }, dots('search-results')],
+      ['분류 관리', s => s.run("openSheet('category-sheet')"), s => dots('category-list', '.color-swatch')(s).slice(0, 5)],
+      ['색상 선택 창', s => s.run("openSheet('category-sheet')"), each((s, i) => { s.run(`openColorPicker({ clientX: 0, clientY: 0, stopPropagation() {} }, ${i})`); const a = s.$('cp-preview').style.background, b = s.$('cp-custom-color').value; return a === b ? a : [a, b]; })],
+      ['컨택 기록의 고객사 검색', s => { s.run("openSheet('daily-sheet')"); s.set('daily-search', '더미'); s.run('filterDailyCustomers()'); }, dots('daily-search-results')],
+      ['전체 이력(날짜순)', s => s.run("openSheet('history-sheet'); setHistorySort('date')"), dots('history-body')], ['전체 이력(고객사순)', s => s.run("openSheet('history-sheet'); setHistorySort('customer')"), dots('history-body')],
+      ['경유지 선택(주소 여러 개)', s => { s.set('route-picker-search', ''); s.run('renderRoutePicker()'); }, dots('route-picker-list')], ['경유지 선택(주소 1개)', s => { s.run('customers.forEach(c => { c.addresses.length = 1; })'); s.set('route-picker-search', ''); s.run('renderRoutePicker()'); }, dots('route-picker-list')]
+    ];
+    for (const [name, open, see] of cases) await part(name, async () => { const { W, s } = await make(); await open(s, W); same(name, see(s), WANT); same(name + ' - 태그가 생기지 않음', s.doc.querySelectorAll('b').length, 0); });
+    await part('이력에 같은 이름의 항목이 있음', async () => { // 자료 파일의 이력에 든 다른 항목도 저장되므로, 화면이 쓰는 이름과 같아도 고객사의 값을 덮지 않아야 합니다.
+      const d = sample(); d.customers = [customer(1, { logs: [log('l1', { color: 'red"><b>x</b>', customerName: '다른 이름', customerId: 'c99' })] })]; const { s } = await ready(d); same('이력에 같은 이름의 항목이 있음 - 저장됨', s.customer('c1').logs[0].color, 'red"><b>x</b>');
+      for (const sort of ['date', 'customer']) { s.run(`openSheet('history-sheet'); setHistorySort('${sort}')`); same('이력에 같은 이름의 항목이 있음 - 전체 이력 ' + sort, [dots('history-body')(s), s.$('history-body').textContent.includes('더미1'), s.$('history-body').querySelectorAll('b').length], [['#111111'], true, 0]); }
+      s.run("openSheet('daily-sheet')"); s.set('daily-date-input', '2026-12-01'); s.run('renderTodayLogs()'); check('이력에 같은 이름의 항목이 있음 - 오늘 기록', s.$('today-logs').textContent.includes('더미1'), s.$('today-logs').textContent); });
+    await part('핀 그림', async () => { const { s } = await make(); const svg = [...s.pins].map(p => p.o.image && p.o.image.src).filter(Boolean).map(u => Buffer.from(u.split(',')[1], 'base64').toString()); const fills = svg.map(t => (/<path [^>]*?fill="([^"]*)"/.exec(t) || [])[1]);
+      same('핀 그림', WANT.concat('red').map(c => fills.filter(f => f === c).length), [6, 6, 6, 2, 2, 0]); check('핀 그림 - 태그가 생기지 않음', svg.length > 0 && !svg.some(t => t.includes('<b>')), svg.find(t => t.includes('<b>'))); });
+    await part('이름만 고쳐 저장', async () => { const { W, s } = await make(), before = W.load().categories.map(k => k.color); s.run("openSheet('category-sheet')"); s.doc.querySelectorAll('.category-name-input').forEach((i, n) => { if (n < 5) { i.value = '바뀐' + n; i.fire('change'); } }); s.tap('saveCategories()'); await W.run(3000);
+      const d = W.load().categories; same('이름만 고쳐 저장', [d.map(k => k.name).slice(0, 5), d.map(k => k.color)], [['바뀐0', '바뀐1', '바뀐2', '바뀐3', '바뀐4'], before]); same('서버의 색상은 처음 값', before.slice(0, 2).concat(before.slice(3, 5)), COLORS.slice(0, 2).concat(COLORS.slice(3, 5))); });
+    await part('색상 검사', async () => { const { s } = await make(); s.run("openSheet('category-sheet')"); s.run('openColorPicker({ clientX: 0, clientY: 0, stopPropagation() {} }, 0)');
+      const typed = v => { s.run(`pendingCustomColor = null; previewCustomColor(${js(v)})`); return s.run('pendingCustomColor'); }; same('직접 입력한 색상', ['#abc', ' #A1B2C3 ', '#abcd', 'red', '#abc;x', ''].map(typed), ['#abc', '#A1B2C3', null, null, null, null]); });
+  },
+  '24-3. 컨택 유형': async () => {
+    const TYPES = ['x"><b>', '', 'visit', 'call', 'sms'], WANT = [['미확인', 'unknown'], ['미확인', 'unknown'], ['방문', 'visit'], ['전화', 'call'], ['메시지', 'sms']], d = sample();
+    d.customers = [customer(1, { logs: TYPES.map((type, i) => log('t' + i, { type, date: '2026-12-01', memo: '유형' + i })) })];
+    const badges = (el, base) => el.querySelectorAll('.' + base).map(b => [b.textContent, b.attrs.class.split(/\s+/).filter(c => c !== base).join(' ').replace(/^(log-type|b)-/, '')]);
+    const cases = [
+      ['상세', s => s.run("openDetail('c1')"), s => badges(s.$('detail-body'), 'log-type-badge')], ['오늘 기록', s => { s.run("openSheet('daily-sheet')"); s.set('daily-date-input', '2026-12-01'); s.run('renderTodayLogs()'); }, s => badges(s.$('today-logs'), 'log-type-badge')],
+      ['전체 이력(날짜순)', s => s.run("openSheet('history-sheet'); setHistorySort('date')"), s => badges(s.$('history-body'), 'log-type-badge')], ['전체 이력(고객사순)', s => s.run("openSheet('history-sheet'); setHistorySort('customer')"), s => badges(s.$('history-body'), 'log-type-badge')],
+      ['내려받는 파일', s => s.run('exportHistoryPDF()'), s => badges(asPage(s, s.download.text), 'badge')]
+    ];
+    for (const [name, open, see] of cases) await part(name, async () => { const { W, s } = await ready(d); await open(s); const got = see(s); same(name + ' - 알 수 없는 유형', got.slice(0, 2), WANT.slice(0, 2)); same(name + ' - 방문 · 전화 · 메시지', got.slice(2), WANT.slice(2)); same(name + ' - 태그가 생기지 않음', (s.download ? asPage(s, s.download.text) : s.doc).querySelectorAll('b').length, 0); same(name + ' - 저장된 값은 그대로', onServer(W, 'c1').logs.map(l => l.type || ''), TYPES); });
+    check('화면의 모양이 있음', /\.log-type-unknown \{/.test(html)); check('내려받는 파일의 모양이 있음', /\.b-unknown \{/.test(html));
+  },
+  '24-4. 자료 파일의 색상과 유형': async () => {
+    const BAD = '색상 형식이 올바르지 않음', NO = '컨택 유형을 확인할 수 없음', cat = (d, id) => d.categories.find(k => k.id === id) || {};
+    const make = async file => { const d = sample(); d.categories[1].color = 'red;x'; d.customers[1].logs[0].type = 'x"><b>'; const x = await ready(d); await chooseFile(x.W, x.s, file); const count = texts(x.s, 'import-confirm-counts').flat()[3]; x.s.tap('confirmImport()'); await x.W.run(4000); return Object.assign(x, { count, d: x.W.load() }); };
+    await part('새 분류의 잘못된 색상', async () => { const { s, d, count } = await make({ categories: [{ id: 'k9', name: '새<b>분류</b>', color: 'red"><b>x</b>' }, { id: 'k8', name: '맞는 분류', color: '#abc' }, { id: 'k7', name: '색상 없음' }] }); const first = s.run('PALETTE[0]');
+      same('새 분류의 잘못된 색상', [cat(d, 'k9').color, cat(d, 'k8').color, cat(d, 'k7').color], [first, '#abc', first]); same('새 분류의 잘못된 색상 - 안내', [count, skippedRows(s)], ['건너뛰는 항목 1건', ['새<b>분류</b> | 분류 색상 | ' + BAD]]); });
+    await part('있는 분류의 잘못된 색상', async () => { const { s, d, count } = await make({ categories: [{ id: 'k1', name: '바뀐 분류', color: 'red;x' }, { id: 'cuc', color: '#123456' }] });
+      same('있는 분류의 잘못된 색상', [cat(d, 'k1').color, cat(d, 'k1').name, cat(d, 'cuc').color], ['#111111', '바뀐 분류', '#123456']); same('있는 분류의 잘못된 색상 - 안내', [count, skippedRows(s)], ['건너뛰는 항목 1건', ['바뀐 분류 | 분류 색상 | ' + BAD]]); });
+    await part('새 이력', async () => { const { s, d, count } = await make({ customers: [{ id: 'c1', memo: '파일 메모', logs: [log('n1', { type: 'x"><b>', date: '2026-12-02' }), log('n2', { type: '', date: '2026-12-03' }), log('n3', { type: 'visit' })] }] }), c = d.customers.find(x => x.id === 'c1');
+      same('새 이력의 잘못된 유형과 빈 유형', [ids(c.logs), c.memo], [['l1', 'm1', 'n3'], '파일 메모']); same('새 이력 - 안내', [count, skippedRows(s)], ['건너뛰는 항목 2건', ['더미1 | 2026-12-02 컨택 이력 | ' + NO, '더미1 | 2026-12-03 컨택 이력 | ' + NO]]); });
+    await part('있는 이력의 잘못된 유형', async () => { const { s, d, count } = await make({ customers: [{ id: 'c1', memo: '파일 메모', logs: [log('l1', { type: 'email', memo: '바뀐 이력' }), log('m1', { type: 'sms', memo: '맞는 이력' })] }] }), c = d.customers.find(x => x.id === 'c1');
+      same('있는 이력의 잘못된 유형', [c.logs.map(l => [l.id, l.type, l.memo]), c.memo], [[['l1', 'call', '이력l1'], ['m1', 'sms', '맞는 이력']], '파일 메모']); same('있는 이력의 잘못된 유형 - 안내', [count, skippedRows(s)], ['건너뛰는 항목 1건', ['더미1 | 2026-12-01 컨택 이력 | ' + NO]]); });
+    await part('유형이 없는 이력', async () => { const { s, d, count } = await make({ customers: [{ id: 'c1', logs: [{ id: 'l1', memo: '메모만' }, { id: 'm1', type: '', memo: '빈 유형' }] }] }), c = d.customers.find(x => x.id === 'c1');
+      same('있는 이력에 유형이 없음', [c.logs.map(l => [l.id, l.type, l.memo, l.date]), count, skippedRows(s)], [[['l1', 'call', '메모만', '2026-12-01'], ['m1', 'call', '빈 유형', '2026-12-01']], '건너뛰는 항목 0건', null]); });
+    await part('저장된 값과 같음', async () => { const { s, d, count } = await make({ customers: [{ id: 'c2', logs: [{ id: 'l2', type: 'x"><b>', memo: '메모만 다름' }] }], categories: [{ id: 'k2', name: '이름만 다름', color: 'red;x' }] }), l = d.customers.find(x => x.id === 'c2').logs[0];
+      same('이미 저장된 잘못된 값과 같음', [l.type, l.memo, cat(d, 'k2').color, cat(d, 'k2').name, count, skippedRows(s)], ['x"><b>', '메모만 다름', 'red;x', '이름만 다름', '건너뛰는 항목 0건', null]); });
+  },
+  '24-5. 내려받는 이력 파일': async () => {
+    const d = sample(); d.customers = [customer(1, { name: '이름1' + ODD, logs: [log('l1', { date: '2026-12-' + ODD, memo: '이력' + ODD })] })]; const { s } = await ready(d); s.run('exportHistoryPDF()');
+    const page = asPage(s, s.download.text), cells = page.querySelectorAll('td').map(t => t.textContent);
+    same('줄 수', page.querySelectorAll('tr').length, 2); has('고객사명', page.querySelectorAll('.company-name').map(x => x.textContent).join(), '이름1' + ODD + ' (1건)'); same('날짜', cells[0], '2026-12-' + ODD); same('메모', cells[2], '이력' + ODD);
+    same('태그가 생기지 않음', page.querySelectorAll('b').length, 0); check('두 번 바꾸지 않음', !TWICE.test(page.textContent), page.textContent.slice(-300));
+  },
+  '24-6. 엑셀 미리보기': async () => {
+    const N = n => '이름' + n + ODD, make = async () => {
+      const d = sample(); d.manualFolders = []; d.customers = [1, 2, 3, 4, 5].map(n => customer(n, { name: N(n), memo: '메모' + n + ODD, addresses: [addr('a' + n, { label: '구분a' + n + ODD, detail: '상세' + ODD }), addr('b' + n, { label: '구분b' + n + ODD })] })); d.categories[1].name = '분류2' + ODD;
+      const x = await ready(d), blank = r => { ['고객사명', '소유자', '분류', '메모', '주소구분', '주소', '상세주소', '담당자명', '담당자 전화번호', '컨택날짜', '컨택유형', '컨택메모'].forEach(k => { r[k] = ''; }); };
+      const book = excel(x.s, (rows, add, of, all) => {
+        rows.filter(r => r._고객사ID === 'c1').forEach(r => { r.메모 = '새 메모' + ODD; r.분류 = '분류2' + ODD; }); Object.assign(of('c1', 'a1'), { 상세주소: '새 상세' + ODD, 담당자명: '새 담당' + ODD, 컨택날짜: '날짜' + ODD, 컨택유형: '방문', 컨택메모: '새 이력' + ODD });
+        rows.push(Object.assign({}, newRow({ 고객사명: '새 메모 행', 주소구분: '새 구분' + ODD, 주소: '새 주소' + ODD }), { 고객사명: N(1), 분류: '분류2' + ODD, 메모: '새 메모' + ODD, _고객사ID: 'c1', _주소ID: '', _체크섬: '' }));
+        blank(of('c2', 'b2')); all['기존 고객사'] = rows.filter(r => r._고객사ID !== 'c3'); of('c4', 'a4')._체크섬 = '다름';
+        all['기존 고객사'].push(Object.assign(newRow({ 고객사명: '번호 없음' + ODD, 주소: '더미로' }), { _고객사ID: '', _주소ID: '', _체크섬: '' }), Object.assign(newRow({ 고객사명: '없어진' + ODD, 주소: '더미로' }), { _고객사ID: 'c99', _주소ID: 'a99', _체크섬: '' }));
+        add.push(newRow({ 고객사명: '추가' + ODD, 소유자: '담당' + ODD, 주소: '더미로 추가' }), newRow({ 고객사명: N(5), 주소: '더미로 병합' }), newRow({ 고객사명: '유형' + ODD, 주소: '더미로 유형', 컨택날짜: '2026-12-01', 컨택유형: '방문함' }));
+      });
+      await chooseExcel(x.W, x.s, book); return x;
+    };
+    const body = s => s.$('reimport-body'), of = (s, kind) => body(s).querySelectorAll('.contact-row').filter(r => r.querySelectorAll('input').some(i => (kind === 'nc' ? i.classList.contains('reimport-nc') : i.dataset.kind === kind)));
+    const kinds = [
+      ['추가', 'added', 2, { 이름: '추가' + ODD, 소유자: '소유자: 담당' + ODD }], ['이름 중복', 'nc', 1, { 이름: N(5), '기존 이름': `이미 '${N(5)}' 고객사가` }],
+      ['수정', 'changed', 1, { 이름: N(1), 메모: `메모: 메모1${ODD} → 새 메모${ODD}`, 분류: `분류: 분류1 → 분류2${ODD}`, 상세주소: `상세주소: 상세${ODD} → 새 상세${ODD}`, 담당자: '→ 새 담당' + ODD, '새 주소': `(신규 주소) 새 구분${ODD}: 새 주소${ODD}`, 이력: `(컨택이력 추가) 날짜${ODD} 방문: 새 이력${ODD}` }],
+      ['주소 삭제', 'addrDeleted', 1, { '이름과 주소': `${N(2)} — 주소 '구분b2${ODD}'` }], ['고객사 삭제', 'deleted', 1, { 이름: N(3) }], ['충돌', 'conflict', 2, { 이름: N(4), '없어진 고객사': '없어진' + ODD }]
+    ];
+    for (const [name, kind, count, parts] of kinds) await part(name, async () => { const { s } = await make(), rows = of(s, kind); same(name + ' - 줄 수', rows.length, count); const t = rows.map(r => r.textContent).join('\n'); Object.keys(parts).forEach(k => has(name + ' - ' + k, t, parts[k])); same(name + ' - 태그가 생기지 않음', rows.reduce((n, r) => n + r.querySelectorAll('b').length, 0), 0); check(name + ' - 두 번 바꾸지 않음', !TWICE.test(t), t); });
+    await part('참고 문구', async () => { const { s } = await make(), t = body(s).textContent; has('참고 문구 - 번호 없는 행', t, `처리하지 않았습니다(번호 없음${ODD})`); has('참고 문구 - 유형', t, `'유형${ODD}' 고객사의 컨택날짜`); same('참고 문구 - 태그가 생기지 않음', body(s).children.filter(r => r.textContent.includes('처리하지 않았습니다(') || r.textContent.includes('고객사의 컨택날짜')).map(r => r.querySelectorAll('b').length), [0, 0]); });
+    // 지금은 정해진 문구만 들어오는 자리입니다.
+    await part('충돌 사유', async () => { const { s } = await make(); s.run(`renderReimportPreview({ warnings: [], addedCustomers: [], nameConflicts: [], customerChanges: [], addressDeletions: [], deletedCustomers: [], conflicts: [{ customerName: '가', reason: ${js('사유' + ODD)} }, { customerId: 'c1', customerName: '나', addrConflicts: [{ reason: ${js('주소 사유' + ODD)} }, { reason: '둘째' }] }] })`); shown(s, '충돌 사유', body(s), '.contact-row', 2, { 사유: '사유' + ODD, '주소의 사유': '주소 사유' + ODD }); });
+    await part('결과 안내', async () => { const { s } = await make(); s.run(`REIMPORT_RESULT.saved = { icon: '', text: ${js('결과' + ODD)}, more: ${js('설명' + ODD)} }`); const el = s.doc.createElement('div'); el.innerHTML = s.run(`_reimportSummary('saved', { count: {}, skipped: [${js('제외' + ODD)}] })`); shown(s, '결과 안내', el, 'button', 1, { 결과: '결과' + ODD, 설명: '설명' + ODD, 제외: '제외' + ODD }); });
+    await part('선택해 반영', async () => {
+      const { W, s } = await make(); checkAll(s); body(s).querySelectorAll('.reimport-check').filter(i => i.dataset.kind === 'conflict').forEach(i => { i.checked = false; }); body(s).querySelectorAll('.reimport-nc').find(i => i.attrs.value === 'merge').checked = true; await applyExcel(W, s, 5000);
+      const d = W.load(), c1 = onServer(W, 'c1'), fresh = byName(d, '추가' + ODD);
+      same('선택해 반영 - 추가와 병합', [fresh.length, fresh[0] && fresh[0].owner, byName(d, '유형' + ODD).length, onServer(W, 'c5').addresses.length], [1, '태일', 1, 3]); // 정해진 두 이름이 아닌 소유자는 가져온 사람으로 저장됩니다
+      same('선택해 반영 - 수정', [c1.memo, c1.category, c1.addresses.map(a => a.detail || ''), c1.addresses[0].contactName, c1.addresses[2] && [c1.addresses[2].label, c1.addresses[2].address], c1.logs.filter(l => l.memo === '새 이력' + ODD).map(l => [l.type, l.date])], ['새 메모' + ODD, 'k2', ['새 상세' + ODD, '1층', ''], '새 담당' + ODD, ['새 구분' + ODD, '새 주소' + ODD], [['visit', '날짜' + ODD]]]);
+      same('선택해 반영 - 삭제와 선택하지 않은 충돌', [ids(onServer(W, 'c2').addresses), inTrash(W, 'c3'), onServer(W, 'c4').memo], [['a2'], true, '메모4' + ODD]);
+      has('선택해 반영 - 결과', body(s).textContent, '반영 완료'); });
+  },
+  '24-7. 오류 문구': async () => {
+    await part('엑셀', async () => { const { W, s } = await ready(); s.box.XLSX.read = () => { throw new Error('읽기 <b>오류</b>' + ODD); }; await chooseExcel(W, s, {}); shown(s, '읽을 수 없는 엑셀 파일', s.$('reimport-body'), 'small', 1, { 문구: '읽기 <b>오류</b>' + ODD });
+      s.errors = s.errors.filter(e => !/^reimport parse error /.test(e)); }); // 뜻한 오류입니다.
+    await part('지도', async () => { const { s } = await ready(); s.run(`showMapErrorOverlay(${js('지도 <b>오류</b>' + ODD)})`); shown(s, '지도 오류', s.$('map-error-overlay'), 'button', 1, { 문구: '지도 <b>오류</b>' + ODD }); });
+  },
+  '24-8. 동작 글자에 넣는 값': async () => {
+    const found = [...html.matchAll(/(?<![\w.-])on[a-z]+="([^"]*)/g)].flatMap(m => [...m[1].matchAll(/\$\{([^}]*)/g)].map(x => x[1].trim()));
+    check('찾은 곳이 있음', found.length >= 4, found); same('순번과 정해진 색상뿐', [...new Set(found)].sort(), ['col', 'i']);
+  },
+  '25. 버전': async () => {
+    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v7.00');
   }
 };
 

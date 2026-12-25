@@ -312,6 +312,7 @@
   .log-type-visit { background: rgba(79,124,255,0.15); color: var(--accent); }
   .log-type-call { background: rgba(61,214,140,0.15); color: var(--success); }
   .log-type-sms { background: rgba(255,179,71,0.15); color: var(--warning); }
+  .log-type-unknown { background: rgba(139,145,181,0.15); color: var(--text2); }
   .log-date { font-size: 13px; color: var(--text2); }
   .log-memo { font-size: 13px; color: var(--text); flex: 1; }
 
@@ -370,8 +371,6 @@
   .form-textarea { resize: vertical; min-height: 70px; }
 
   .multi-entry { display: flex; flex-direction: column; gap: 6px; }
-  .multi-entry-row { display: flex; gap: 6px; align-items: center; }
-  .multi-entry-row input { flex: 1; }
   .remove-btn {
     background: none; border: none; color: var(--danger);
     font-size: 18px; cursor: pointer; padding: 4px; flex-shrink: 0;
@@ -1072,7 +1071,7 @@
 <div class="bottom-sheet" id="settings-sheet">
   <div class="sheet-handle"></div>
   <div class="sheet-header">
-    <div class="sheet-title">설정 <span style="font-size:11px; color:var(--text2); font-weight:400;">v6.04</span></div>
+    <div class="sheet-title">설정 <span style="font-size:11px; color:var(--text2); font-weight:400;">v7.00</span></div>
     <button class="sheet-close" onclick="closeAllSheets()">✕</button>
   </div>
   <div class="sheet-body">
@@ -3013,7 +3012,7 @@ var StorageQueue = (function () {
           if (e.ask) {
             if (list.length) {
               var next = makeAsk(list[0].items, start);
-              if (!e.ask.ready || JSON.stringify(next.items) !== JSON.stringify(e.ask.items)) { e.ask = next; changed = true; }
+              if (!e.ask.ready || !R.eq(next.items, e.ask.items)) { e.ask = next; changed = true; }
             } else if ((!r.conflicts.length || !canAnswer(r.conflicts[0].items)) && (e.freed || 0) < 3) {
               e.freed = (e.freed || 0) + 1; // 서버의 판정과 계속 어긋나면 묻는 상태로 둡니다.
               delete e.ask; changed = true;
@@ -3776,7 +3775,7 @@ async function startStorage() {
 // 결과별 안내 문구입니다. 저장됨이면 기능이 넘긴 문구를 표시합니다.
 const SAVE_RESULT_TEXT = {
   waiting: '저장 대기 중이며 연결되면 자동으로 저장됩니다',
-  asking: '상대가 먼저 고친 내용이 있어 확인이 필요합니다',
+  asking: '상대방이 먼저 고친 내용이 있어 확인이 필요합니다',
   failed: '저장하지 못한 내용이 있습니다',
   unrecorded: '기기에 기록하지 못했습니다. 저장이 끝날 때까지 앱을 닫지 마세요',
   unchanged: '변경된 내용이 없습니다',
@@ -3855,7 +3854,7 @@ function serverNoticeText(notices) {
   const text = {
     'log-in-trash': '휴지통에 있는 고객사에 컨택 이력을 저장했습니다',
     'moved-to-merged': '합쳐진 고객사에 저장했습니다',
-    'changed-by-other': '휴지통으로 옮긴 고객사에 상대가 수정한 내용이 있습니다',
+    'changed-by-other': '휴지통으로 옮긴 고객사에 상대방이 수정한 내용이 있습니다',
     'category-missing': '없어진 분류의 고객사를 「미분류」로 바꾸었습니다',
     'folder-missing': '없어진 폴더의 고객사를 폴더 미지정으로 바꾸었습니다',
   };
@@ -3926,6 +3925,10 @@ const EMPTY_VALUE_TEXT = '(값 없음)';
 const UNKNOWN_NAME_TEXT = '(이름을 확인할 수 없음)';
 const OWNER_NAMES = new Map([['태일', '김태일'], ['정열', '정열']]);
 const LOG_TYPE_NAMES = new Map([['visit', '방문'], ['call', '전화'], ['sms', '메시지']]);
+// 컨택 유형의 표시 이름과 class 에 넣는 글자입니다. 정해진 셋이 아닌 값은 그대로 넣지 않습니다.
+function logTypeInfo(type) {
+  return LOG_TYPE_NAMES.has(type) ? { name: LOG_TYPE_NAMES.get(type), key: type } : { name: '미확인', key: 'unknown' };
+}
 
 function newElement(tag, className, text) {
   const el = document.createElement(tag);
@@ -4019,8 +4022,8 @@ const ASK_CHANGED_TEXT = '상대방이 다시 수정했습니다. 변경된 내�
 const ASK_RESET_TEXT = '서버의 자료를 새로 조회했습니다. 내용을 확인한 뒤 다시 선택해주세요';
 const ASK_LOADING_TEXT = '서버의 자료를 조회한 뒤 선택할 수 있습니다';
 
-// 물음의 내용입니다. 상대가 고치지 않아도 새로 조회하면 rev 가 바뀔 수 있어(행 안의 항목 순서가 다름), 상대가 다시 수정했다고
-// 안내할지는 순서를 맞춘 내용으로 정합니다.
+// 물음의 내용입니다. 상대가 고치지 않아도 물음이 다시 만들어지면 rev 가 바뀔 수 있어, 상대가 다시 수정했다고 안내할지는
+// 항목 순서를 맞춘 내용으로 정합니다.
 function askContent(ask) {
   const sorted = v => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.keys(v).sort().map(k => [k, sorted(v[k])]) : v;
   return JSON.stringify(sorted(ask.items));
@@ -4592,7 +4595,7 @@ function showMapErrorOverlay(msg) {
   overlay.innerHTML = `
     <div style="font-size:32px;">⚠️</div>
     <div style="font-size:14px; font-weight:700;">지도 로딩 실패</div>
-    <div style="font-size:12px; color:#8b91b5; word-break:break-all;">${msg}</div>
+    <div style="font-size:12px; color:#8b91b5; word-break:break-all;">${escapeHtml(msg)}</div>
     <button onclick="location.reload()" style="margin-top:8px; padding:10px 20px; background:#4f7cff; color:#fff; border:none; border-radius:8px; font-size:13px; cursor:pointer;">새로고침</button>
   `;
   container.appendChild(overlay);
@@ -4642,9 +4645,13 @@ function updateMyLocation(latlng) {
   myLocationCircle.setMap(map);
 }
 
+// 분류 색상은 자료 파일로도 들어오므로 화면에 넣기 전에 형식을 확인합니다. 저장된 값은 바꾸지 않습니다.
+function isColor(v) { return typeof v === 'string' && /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/.test(v); }
+function safeColor(v) { return isColor(v) ? v : '#8b91b5'; }
+
 function getCategoryColor(catId) {
   const cat = categories.find(c => c.id === catId);
-  return cat ? cat.color : '#8b91b5';
+  return safeColor(cat && cat.color);
 }
 
 // ==================== 핀 겹침 자동 펼치기 (spiderfy) - 화면 픽셀 기준 ====================
@@ -5170,9 +5177,10 @@ function renderLegend() {
   categories.forEach(cat => {
     const chip = document.createElement('div');
     chip.className = 'legend-chip' + (!categoryAllMode && !activeFilters.has(cat.id) ? ' inactive' : '');
-    chip.style.borderColor = cat.color;
-    chip.style.color = cat.color;
-    chip.innerHTML = `<span class="legend-dot" style="background:${cat.color}"></span>${cat.name}`;
+    const color = safeColor(cat.color);
+    chip.style.borderColor = color;
+    chip.style.color = color;
+    chip.innerHTML = `<span class="legend-dot" style="background:${color}"></span>${escapeHtml(cat.name)}`;
     chip.onclick = () => {
       categoryAllMode = false;
       if (activeFilters.has(cat.id)) activeFilters.delete(cat.id);
@@ -5189,10 +5197,10 @@ function openMergedChooser(members) {
   const list = document.getElementById('merged-pin-list');
   list.innerHTML = members.map(m => {
     const color = getCategoryColor(m.c.category);
-    const addrLabel = m.addr.label ? ` (${m.addr.label})` : '';
-    return `<div class="contact-row" style="cursor:pointer;" onclick="closeMergedChooser(); openDetail('${m.c.id}', null, ${m.addr.id ? `'${m.addr.id}'` : 'null'})">
+    const addrLabel = m.addr.label ? ` (${escapeHtml(m.addr.label)})` : '';
+    return `<div class="contact-row" style="cursor:pointer;" data-id="${escapeHtml(m.c.id)}" data-addr="${escapeHtml(m.addr.id)}" onclick="closeMergedChooser(); openDetail(this.dataset.id, null, this.dataset.addr || null)">
       <div style="width:10px; height:10px; border-radius:50%; background:${color}; flex-shrink:0; margin-right:10px;"></div>
-      <div style="font-weight:600; font-size:14px;">${m.c.name}${addrLabel}</div>
+      <div style="font-weight:600; font-size:14px;">${escapeHtml(m.c.name)}${addrLabel}</div>
     </div>`;
   }).join('');
   document.getElementById('merged-pin-overlay').style.display = 'flex';
@@ -5297,20 +5305,20 @@ function openDetail(id, origin, addressId, keepSelection) {
   (c.addresses || []).forEach(a => {
     const isSelected = hasMultipleAddrs && filterAddrId === a.id;
     const tel = a.contactPhone ? a.contactPhone.replace(/-/g,'') : '';
-    addrHtml += `<div style="padding:10px; margin-bottom:6px; background:var(--surface2); border-radius:var(--radius-sm); border:1px solid ${isSelected ? color : 'var(--border)'}; cursor:${hasMultipleAddrs ? 'pointer' : 'default'};" ${hasMultipleAddrs ? `onclick="selectDetailAddress('${a.id}')"` : ''}>
+    addrHtml += `<div style="padding:10px; margin-bottom:6px; background:var(--surface2); border-radius:var(--radius-sm); border:1px solid ${isSelected ? color : 'var(--border)'}; cursor:${hasMultipleAddrs ? 'pointer' : 'default'};" ${hasMultipleAddrs ? `data-addr="${escapeHtml(a.id)}" onclick="selectDetailAddress(this.dataset.addr)"` : ''}>
       <div style="display:flex; justify-content:space-between; align-items:flex-start;">
         <div style="flex:1;">
-          ${a.label ? `<div style="font-size:11px;color:var(--text2);font-weight:600;margin-bottom:3px;">${a.label}${isSelected ? ' ✓' : ''}</div>` : ''}
-          <div style="font-size:13px;">${a.address}${a.detail ? ' <span style="color:var(--text2);">' + a.detail + '</span>' : ''}</div>
+          ${a.label ? `<div style="font-size:11px;color:var(--text2);font-weight:600;margin-bottom:3px;">${escapeHtml(a.label)}${isSelected ? ' ✓' : ''}</div>` : ''}
+          <div style="font-size:13px;">${escapeHtml(a.address)}${a.detail ? ' <span style="color:var(--text2);">' + escapeHtml(a.detail) + '</span>' : ''}</div>
           ${(a.contactName || a.contactPhone) ? `<div style="margin-top:6px; display:flex; align-items:center; gap:8px;">
-            <span style="font-size:13px; font-weight:600;">${a.contactName || ''}</span>
-            <span style="font-size:12px; color:var(--text2);">${a.contactPhone || ''}</span>
-            ${tel ? `<button class="contact-call-btn" onclick="event.stopPropagation(); callTel('${tel}')">📞 전화</button>` : ''}
+            <span style="font-size:13px; font-weight:600;">${escapeHtml(a.contactName)}</span>
+            <span style="font-size:12px; color:var(--text2);">${escapeHtml(a.contactPhone)}</span>
+            ${tel ? `<button class="contact-call-btn" data-tel="${escapeHtml(tel)}" onclick="event.stopPropagation(); callTel(this.dataset.tel)">📞 전화</button>` : ''}
           </div>` : ''}
         </div>
         <div style="display:flex; gap:4px; flex-shrink:0; margin-left:8px;">
-          ${hasMultipleAddrs ? `<button class="contact-call-btn" style="color:var(--danger);" onclick="event.stopPropagation(); splitAddress('${id}','${a.id}')">✂️ 분리</button>` : ''}
-          <button class="contact-call-btn" style="color:var(--warning);" onclick="event.stopPropagation(); openKakaoNavi('${a.address}')">🗺️ 길찾기</button>
+          ${hasMultipleAddrs ? `<button class="contact-call-btn" style="color:var(--danger);" data-id="${escapeHtml(id)}" data-addr="${escapeHtml(a.id)}" onclick="event.stopPropagation(); splitAddress(this.dataset.id, this.dataset.addr)">✂️ 분리</button>` : ''}
+          <button class="contact-call-btn" style="color:var(--warning);" data-address="${escapeHtml(a.address)}" onclick="event.stopPropagation(); openKakaoNavi(this.dataset.address)">🗺️ 길찾기</button>
         </div>
       </div>
     </div>`;
@@ -5322,34 +5330,34 @@ function openDetail(id, origin, addressId, keepSelection) {
     ? '<div class="empty-state"><div>📭</div>컨택 이력이 없습니다</div>'
     : recentLogs.map(l => `
       <div class="log-row">
-        <span class="log-type-badge log-type-${l.type}">${l.type === 'visit' ? '방문' : l.type === 'call' ? '전화' : '메시지'}</span>
-        <span class="log-date">${l.date}</span>
-        <span class="log-memo">${l.memo || ''}</span>
+        <span class="log-type-badge log-type-${logTypeInfo(l.type).key}">${logTypeInfo(l.type).name}</span>
+        <span class="log-date">${escapeHtml(l.date)}</span>
+        <span class="log-memo">${escapeHtml(l.memo)}</span>
       </div>`).join('');
 
   document.getElementById('detail-title').textContent = c.name;
   document.getElementById('detail-body').innerHTML = `
     <div class="customer-badge" style="border-color:${color};color:${color};">
-      <span class="legend-dot" style="background:${color}"></span>${catName}
+      <span class="legend-dot" style="background:${color}"></span>${escapeHtml(catName)}
     </div>
     ${hasMultipleAddrs ? `<div style="font-size:11px; color:var(--text2); margin-top:6px;">📍 주소가 여러 곳입니다. 아래에서 주소를 선택하면 그 주소만의 이력/담당자만 볼 수 있어요.</div>` : ''}
 
     <div class="contact-stat-grid">
       <div class="contact-stat">
         <div class="contact-stat-label">최종 방문</div>
-        <div class="contact-stat-value" style="color:var(--accent)">${lastVisit ? lastVisit.date.slice(5) : '—'}</div>
+        <div class="contact-stat-value" style="color:var(--accent)">${lastVisit ? escapeHtml(lastVisit.date.slice(5)) : '—'}</div>
       </div>
       <div class="contact-stat">
         <div class="contact-stat-label">최종 전화</div>
-        <div class="contact-stat-value" style="color:var(--success)">${lastCall ? lastCall.date.slice(5) : '—'}</div>
+        <div class="contact-stat-value" style="color:var(--success)">${lastCall ? escapeHtml(lastCall.date.slice(5)) : '—'}</div>
       </div>
       <div class="contact-stat">
         <div class="contact-stat-label">최종 메시지</div>
-        <div class="contact-stat-value" style="color:var(--warning)">${lastSms ? lastSms.date.slice(5) : '—'}</div>
+        <div class="contact-stat-value" style="color:var(--warning)">${lastSms ? escapeHtml(lastSms.date.slice(5)) : '—'}</div>
       </div>
     </div>
 
-    ${c.memo ? `<div class="info-section"><div class="info-label">메모</div><div class="info-value">${c.memo}</div></div>` : ''}
+    ${c.memo ? `<div class="info-section"><div class="info-label">메모</div><div class="info-value">${escapeHtml(c.memo)}</div></div>` : ''}
 
     ${(c.addresses || []).length > 0 ? `<div class="info-section"><div class="info-label">주소 / 지점</div>${addrHtml}</div>` : ''}
 
@@ -5359,11 +5367,11 @@ function openDetail(id, origin, addressId, keepSelection) {
     </div>
 
     <div class="action-row">
-      <button class="action-btn primary" onclick="openQuickLog('${id}', ${filterAddrId ? `'${filterAddrId}'` : 'null'})">✏️ 컨택 기록</button>
-      <button class="action-btn secondary" onclick="openEditSheet('${id}')">수정</button>
-      <button class="action-btn map-btn" onclick="moveToMarker('${id}', ${filterAddrId ? `'${filterAddrId}'` : 'null'})">📍 지도에서 보기</button>
-      <button class="action-btn map-btn" onclick="openRoadview('${id}')">🔭 로드뷰</button>
-      <button class="action-btn danger" onclick="deleteCustomer('${id}')">삭제</button>
+      <button class="action-btn primary" data-id="${escapeHtml(id)}" data-addr="${escapeHtml(filterAddrId)}" onclick="openQuickLog(this.dataset.id, this.dataset.addr || null)">✏️ 컨택 기록</button>
+      <button class="action-btn secondary" data-id="${escapeHtml(id)}" onclick="openEditSheet(this.dataset.id)">수정</button>
+      <button class="action-btn map-btn" data-id="${escapeHtml(id)}" data-addr="${escapeHtml(filterAddrId)}" onclick="moveToMarker(this.dataset.id, this.dataset.addr || null)">📍 지도에서 보기</button>
+      <button class="action-btn map-btn" data-id="${escapeHtml(id)}" onclick="openRoadview(this.dataset.id)">🔭 로드뷰</button>
+      <button class="action-btn danger" data-id="${escapeHtml(id)}" onclick="deleteCustomer(this.dataset.id)">삭제</button>
     </div>
   `;
 
@@ -5481,7 +5489,7 @@ function openEditSheet(id) {
 function populateCategorySelect(selected) {
   const sel = document.getElementById('f-category');
   sel.innerHTML = categories.map(c =>
-    `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${c.name}</option>`
+    `<option value="${escapeHtml(c.id)}" ${c.id === selected ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
   ).join('');
 }
 
@@ -5498,45 +5506,6 @@ function populateOwnerSelect(owner) {
     sel.appendChild(option);
   });
   sel.value = owner;
-}
-
-function addContactRow(ct = {}) {
-  const row = document.createElement('div');
-  row.className = 'multi-entry-row';
-  row.dataset.contactAddrId = ct.addressId || ''; // 빈 값 = 전체 공용
-  row.innerHTML = `
-    <input type="text" class="form-input ct-name" placeholder="이름" value="${ct.name || ''}">
-    <input type="tel" class="form-input ct-phone" placeholder="연락처" value="${ct.phone || ''}">
-    <button class="remove-btn" onclick="this.parentElement.remove()">−</button>
-    <select class="form-select ct-addr-select" style="width:100%; margin-top:4px; font-size:12px;" onchange="this.parentElement.dataset.contactAddrId=this.value;"></select>`;
-  document.getElementById('f-contacts').appendChild(row);
-  refreshContactAddressOptions();
-}
-
-// 연락처별 "담당 주소" 드롭다운 목록을, 현재 폼에 있는 주소들 기준으로 다시 채운다.
-// 주소를 추가/삭제할 때마다 호출해서 항상 최신 주소 목록을 보여주되,
-// 각 연락처가 이미 선택해둔 값(data-contact-addr-id)은 그대로 유지한다.
-function refreshContactAddressOptions() {
-  const addrWraps = [...document.querySelectorAll('#f-addresses .addr-wrap')];
-  document.querySelectorAll('#f-contacts .multi-entry-row').forEach(row => {
-    const sel = row.querySelector('.ct-addr-select');
-    if (!sel) return;
-    const current = row.dataset.contactAddrId || '';
-    let optionsHtml = `<option value="">전체 공용 담당</option>`;
-    addrWraps.forEach(w => {
-      const id = w.dataset.addrId;
-      const label = w.querySelector('.addr-label')?.value.trim();
-      const addr = w.querySelector('.addr-addr')?.value.trim();
-      const text = label || addr || '주소';
-      optionsHtml += `<option value="${id}" ${id === current ? 'selected' : ''}>${text} 담당</option>`;
-    });
-    sel.innerHTML = optionsHtml;
-    // 선택했던 주소가 삭제되어 더 이상 목록에 없으면 자동으로 "전체 공용"으로 되돌림
-    if (current && !addrWraps.some(w => w.dataset.addrId === current)) {
-      row.dataset.contactAddrId = '';
-      sel.value = '';
-    }
-  });
 }
 
 function addAddressRow(a = {}) {
@@ -5959,7 +5928,7 @@ function renderTodayLogs() {
   const dayLogs = [];
   customers.forEach(c => {
     (c.logs || []).filter(l => l.date === selDate).forEach(l => {
-      dayLogs.push({ customerName: c.name, customerId: c.id, ...l });
+      dayLogs.push({ ...l, customerName: c.name, customerId: c.id });
     });
   });
   if (dayLogs.length === 0) {
@@ -5967,9 +5936,9 @@ function renderTodayLogs() {
   } else {
     container.innerHTML = dayLogs.map(l => `
       <div class="log-row">
-        <span class="log-type-badge log-type-${l.type}">${l.type === 'visit' ? '방문' : l.type === 'call' ? '전화' : '메시지'}</span>
-        <span class="log-memo" style="font-weight:600;">${l.customerName}</span>
-        <span class="log-memo">${l.memo || ''}</span>
+        <span class="log-type-badge log-type-${logTypeInfo(l.type).key}">${logTypeInfo(l.type).name}</span>
+        <span class="log-memo" style="font-weight:600;">${escapeHtml(l.customerName)}</span>
+        <span class="log-memo">${escapeHtml(l.memo)}</span>
       </div>`).join('');
   }
 }
@@ -6022,17 +5991,17 @@ function renderListBody() {
     const color = getCategoryColor(c.category);
     const catName = getCategoryName(c.category);
     const addrs = (c.addresses || []);
-    const addrLabel = addrs.length > 0 ? addrs.map(a => a.label || a.address).filter(Boolean).join(' · ') : '';
+    const addrLabel = addrs.length > 0 ? addrs.map(a => escapeHtml(a.label || a.address)).filter(Boolean).join(' · ') : '';
     const isChecked = selectedListIds.has(c.id);
     const lastOwn = [...(c.logs || [])].sort((a,b) => b.date.localeCompare(a.date))[0];
-    return `<div class="contact-row list-item-row" data-cid="${c.id}" style="cursor:pointer;${indented ? ' padding-left:28px; background:var(--surface2);' : ''}">
-      ${listSelectMode ? `<input type="checkbox" class="list-item-checkbox" ${isChecked ? 'checked' : ''} style="width:18px;height:18px;flex-shrink:0;margin-right:6px;" onclick="toggleListSelect('${c.id}'); event.stopPropagation();">` : ''}
+    return `<div class="contact-row list-item-row" data-cid="${escapeHtml(c.id)}" style="cursor:pointer;${indented ? ' padding-left:28px; background:var(--surface2);' : ''}">
+      ${listSelectMode ? `<input type="checkbox" class="list-item-checkbox" ${isChecked ? 'checked' : ''} style="width:18px;height:18px;flex-shrink:0;margin-right:6px;" data-id="${escapeHtml(c.id)}" onclick="toggleListSelect(this.dataset.id); event.stopPropagation();">` : ''}
       <div style="flex:1; min-width:0;">
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
           <span class="legend-dot" style="background:${color}; width:10px; height:10px; flex-shrink:0;"></span>
-          <span style="font-weight:600;font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${c.name}</span>
+          <span style="font-weight:600;font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(c.name)}</span>
         </div>
-        <div style="font-size:12px;color:var(--text2);">${catName}${addrLabel ? ' · ' + addrLabel : ''}${lastOwn ? ' · 최근: ' + lastOwn.date : ''}</div>
+        <div style="font-size:12px;color:var(--text2);">${escapeHtml(catName)}${addrLabel ? ' · ' + addrLabel : ''}${lastOwn ? ' · 최근: ' + escapeHtml(lastOwn.date) : ''}</div>
       </div>
       ${!listSelectMode ? '<span style="color:var(--text2);font-size:18px;">›</span>' : ''}
     </div>`;
@@ -6046,13 +6015,13 @@ function renderListBody() {
       const folderKey = 'mfolder_' + f.id;
       const isOpen = listFolderState[folderKey] || false;
       html += `<div style="border-bottom:1px solid var(--border);">
-        <div class="contact-row manual-folder-header" data-folder-id="${f.id}" style="cursor:pointer; background:var(--surface2);">
-          <div style="flex:1; min-width:0; display:flex; align-items:center; gap:6px;" onclick="toggleListFolder('${folderKey}')">
+        <div class="contact-row manual-folder-header" data-folder-id="${escapeHtml(f.id)}" style="cursor:pointer; background:var(--surface2);">
+          <div style="flex:1; min-width:0; display:flex; align-items:center; gap:6px;" data-key="${escapeHtml(folderKey)}" onclick="toggleListFolder(this.dataset.key)">
             <span style="font-size:14px;">${isOpen ? '📂' : '📁'}</span>
-            <span style="font-weight:700;font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${f.name}</span>
+            <span style="font-weight:700;font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${escapeHtml(f.name)}</span>
             <span style="font-size:11px; color:var(--text2); flex-shrink:0;">${group.length}개</span>
           </div>
-          <span style="color:var(--text2);font-size:16px;" onclick="toggleListFolder('${folderKey}')">${isOpen ? '▴' : '▾'}</span>
+          <span style="color:var(--text2);font-size:16px;" data-key="${escapeHtml(folderKey)}" onclick="toggleListFolder(this.dataset.key)">${isOpen ? '▴' : '▾'}</span>
         </div>
         ${isOpen ? (group.length > 0 ? group.map(c => renderCustomerRow(c, true)).join('') : '<div style="padding:10px 28px; font-size:12px; color:var(--text2);">비어있는 폴더예요. 목록에서 고객사를 선택 후 "📁 폴더"로 이동해보세요.</div>') : ''}
       </div>`;
@@ -6071,14 +6040,14 @@ function renderListBody() {
       const folderKey = 'folder_' + encodeURIComponent(name);
       const isOpen = listFolderState[folderKey] || false;
       html += `<div style="border-bottom:1px solid var(--border);">
-        <div class="contact-row" style="cursor:pointer;" onclick="toggleListFolder('${folderKey}')">
+        <div class="contact-row" style="cursor:pointer;" data-key="${escapeHtml(folderKey)}" onclick="toggleListFolder(this.dataset.key)">
           <div style="flex:1; min-width:0;">
             <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
               <span style="font-size:14px;">${isOpen ? '📂' : '📁'}</span>
-              <span style="font-weight:700;font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${name}</span>
+              <span style="font-weight:700;font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(name)}</span>
               <span style="font-size:11px; color:var(--text2); flex-shrink:0;">${group.length}개 주소</span>
             </div>
-            <div style="font-size:12px;color:var(--text2);">${lastAny ? '최근 컨택: ' + lastAny.date : '컨택 이력 없음'}</div>
+            <div style="font-size:12px;color:var(--text2);">${lastAny ? '최근 컨택: ' + escapeHtml(lastAny.date) : '컨택 이력 없음'}</div>
           </div>
           <span style="color:var(--text2);font-size:16px;">${isOpen ? '▴' : '▾'}</span>
         </div>
@@ -6086,17 +6055,17 @@ function renderListBody() {
           const color = getCategoryColor(c.category);
           const catName = getCategoryName(c.category);
           const addrs = c.addresses || [];
-          const addrLabel = addrs.map(a => a.label || a.address).filter(Boolean).join(' · ');
+          const addrLabel = addrs.map(a => escapeHtml(a.label || a.address)).filter(Boolean).join(' · ');
           const contactInfo = addrs.length > 0 && addrs[0].contactName ? addrs[0].contactName : '';
           const isChecked = selectedListIds.has(c.id);
-          return `<div class="contact-row list-item-row" data-cid="${c.id}" style="cursor:pointer; padding-left:28px; background:var(--surface2);">
-            ${listSelectMode ? `<input type="checkbox" class="list-item-checkbox" ${isChecked ? 'checked' : ''} style="width:18px;height:18px;flex-shrink:0;margin-right:6px;" onclick="toggleListSelect('${c.id}'); event.stopPropagation();">` : ''}
+          return `<div class="contact-row list-item-row" data-cid="${escapeHtml(c.id)}" style="cursor:pointer; padding-left:28px; background:var(--surface2);">
+            ${listSelectMode ? `<input type="checkbox" class="list-item-checkbox" ${isChecked ? 'checked' : ''} style="width:18px;height:18px;flex-shrink:0;margin-right:6px;" data-id="${escapeHtml(c.id)}" onclick="toggleListSelect(this.dataset.id); event.stopPropagation();">` : ''}
             <div style="flex:1; min-width:0;">
               <div style="display:flex;align-items:center;gap:6px;margin-bottom:2px;">
                 <span class="legend-dot" style="background:${color}; width:8px; height:8px; flex-shrink:0;"></span>
-                <span style="font-weight:600;font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${addrLabel || catName}</span>
+                <span style="font-weight:600;font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${addrLabel || escapeHtml(catName)}</span>
               </div>
-              <div style="font-size:11px;color:var(--text2);">${catName}${contactInfo ? ' · ' + contactInfo : ''}</div>
+              <div style="font-size:11px;color:var(--text2);">${escapeHtml(catName)}${contactInfo ? ' · ' + escapeHtml(contactInfo) : ''}</div>
             </div>
             <span style="color:var(--text2);font-size:18px;">›</span>
           </div>`;
@@ -6339,8 +6308,8 @@ function renderFolderPickerList() {
   } else {
     listEl.innerHTML = manualFolders.map(f => `
       <div style="display:flex; align-items:center; gap:6px; padding:8px 0; border-bottom:1px solid var(--border);">
-        <span style="flex:1; font-size:13px; cursor:pointer;" onclick="assignSelectedToFolder('${f.id}')">📁 ${f.name}</span>
-        <button class="action-btn secondary" style="padding:5px 8px; font-size:11px;" onclick="assignSelectedToFolder('${f.id}')">이동</button>
+        <span style="flex:1; font-size:13px; cursor:pointer;" data-id="${escapeHtml(f.id)}" onclick="assignSelectedToFolder(this.dataset.id)">📁 ${escapeHtml(f.name)}</span>
+        <button class="action-btn secondary" style="padding:5px 8px; font-size:11px;" data-id="${escapeHtml(f.id)}" onclick="assignSelectedToFolder(this.dataset.id)">이동</button>
       </div>`).join('');
   }
   listEl.innerHTML += `<div style="padding:8px 0; font-size:13px; cursor:pointer; color:var(--text2);" onclick="assignSelectedToFolder(null)">📤 폴더에서 빼기(미지정)</div>`;
@@ -6551,22 +6520,22 @@ function openMergeConfirm() {
       <div style="font-size:12px; color:var(--text2); margin-bottom:8px;">선택한 고객사들의 분류가 서로 달라요. 합친 뒤 분류를 선택하세요.</div>
       <div style="display:flex; flex-direction:column; gap:8px;">
         ${uniqueCategories.map((cat, i) => {
-          const names = targets.filter(c => c.category === cat).map(c => c.name).join(', ');
+          const names = targets.filter(c => c.category === cat).map(c => escapeHtml(c.name)).join(', ');
           return `<label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-            <input type="radio" name="merge-cat-choice" value="${cat}" ${i === 0 ? 'checked' : ''}>
+            <input type="radio" name="merge-cat-choice" value="${escapeHtml(cat)}" ${i === 0 ? 'checked' : ''}>
             <span class="legend-dot" style="background:${getCategoryColor(cat)}; width:10px; height:10px; border-radius:50%; display:inline-block;"></span>
-            ${getCategoryName(cat)} (${names})
+            ${escapeHtml(getCategoryName(cat))} (${names})
           </label>`;
         }).join('')}
       </div>
     </div>`;
 
-  const nameList = targets.map(c => `"${c.name}"`).join(', ');
+  const nameList = targets.map(c => `"${escapeHtml(c.name)}"`).join(', ');
   const overlay = document.getElementById('merged-pin-overlay');
   const list = document.getElementById('merged-pin-list');
   list.innerHTML = `
     <div style="font-size:14px; font-weight:700; margin-bottom:4px;">${targets.length}개 고객사를 합칠까요?</div>
-    <div style="font-size:13px; color:var(--text2); margin-bottom:10px;">${nameList}의 주소·담당자·이력이 "${base.name}" 하나로 합쳐집니다. 이 작업은 되돌릴 수 없어요.</div>
+    <div style="font-size:13px; color:var(--text2); margin-bottom:10px;">${nameList}의 주소·담당자·이력이 "${escapeHtml(base.name)}" 하나로 합쳐집니다. 이 작업은 되돌릴 수 없어요.</div>
     ${catChoiceHtml}
     <div style="display:flex; gap:8px; margin-top:16px;">
       <button class="action-btn secondary" style="flex:1;" onclick="closeMergedChooser()">취소</button>
@@ -6650,12 +6619,12 @@ function renderTrashBody() {
       <div style="flex:1; min-width:0;">
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
           <span class="legend-dot" style="background:${color}; width:10px; height:10px; flex-shrink:0;"></span>
-          <span style="font-weight:600;font-size:14px;">${t.name}</span>
+          <span style="font-weight:600;font-size:14px;">${escapeHtml(t.name)}</span>
         </div>
-        <div style="font-size:12px;color:var(--text2);">${catName} · 삭제일: ${deletedDate}</div>
+        <div style="font-size:12px;color:var(--text2);">${escapeHtml(catName)} · 삭제일: ${escapeHtml(deletedDate)}</div>
       </div>
-      <button class="action-btn primary" style="padding:6px 10px; font-size:12px; flex-shrink:0;" onclick="restoreFromTrash('${t.id}')">복원</button>
-      <button class="remove-btn" style="margin-left:4px;" onclick="permanentlyDeleteFromTrash('${t.id}')">−</button>
+      <button class="action-btn primary" style="padding:6px 10px; font-size:12px; flex-shrink:0;" data-id="${escapeHtml(t.id)}" onclick="restoreFromTrash(this.dataset.id)">복원</button>
+      <button class="remove-btn" style="margin-left:4px;" data-id="${escapeHtml(t.id)}" onclick="permanentlyDeleteFromTrash(this.dataset.id)">−</button>
     </div>`;
   }).join('');
   if (trash.length > recent.length) body.appendChild(newButton('action-btn secondary wide-btn', '더 보기', showMoreTrash));
@@ -6718,14 +6687,14 @@ function onSearch() {
     if (addrs.length > 1) {
       // 주소 여러 개 — 고객사명 클릭하면 하위 주소 펼쳐짐
       const addrItems = addrs.map(a =>
-        `<div class="result-item" style="padding-left:28px; background:var(--surface2);" onclick="selectSearchResultAddr('${c.id}','${a.id}')">
-          <span style="color:var(--text2); font-size:12px;">📍 ${a.label || a.address}</span>
+        `<div class="result-item" style="padding-left:28px; background:var(--surface2);" data-id="${escapeHtml(c.id)}" data-addr="${escapeHtml(a.id)}" onclick="selectSearchResultAddr(this.dataset.id, this.dataset.addr)">
+          <span style="color:var(--text2); font-size:12px;">📍 ${escapeHtml(a.label || a.address)}</span>
         </div>`
       ).join('');
       return `<div>
         <div class="result-item" onclick="toggleSearchAddrList(this)">
           <span class="legend-dot" style="background:${color};"></span>
-          <span style="flex:1;"><span style="font-weight:600;">${c.name}</span>
+          <span style="flex:1;"><span style="font-weight:600;">${escapeHtml(c.name)}</span>
           <span style="color:var(--text2); font-size:12px; margin-left:6px;">${addrs.length}개 주소</span></span>
           <span style="color:var(--text2);">▾</span>
         </div>
@@ -6733,11 +6702,11 @@ function onSearch() {
       </div>`;
     } else {
       const addrLabel = addrs.length === 1 ? (addrs[0].label || addrs[0].address) : '주소 없음';
-      return `<div class="result-item" onclick="selectSearchResultAddr('${c.id}', '${addrs.length === 1 ? addrs[0].id : ''}')">
+      return `<div class="result-item" data-id="${escapeHtml(c.id)}" data-addr="${addrs.length === 1 ? escapeHtml(addrs[0].id) : ''}" onclick="selectSearchResultAddr(this.dataset.id, this.dataset.addr)">
         <span class="legend-dot" style="background:${color};"></span>
         <span style="flex:1;">
-          <span style="font-weight:600;">${c.name}</span>
-          <span style="color:var(--text2); font-size:12px; margin-left:6px;">${addrLabel}</span>
+          <span style="font-weight:600;">${escapeHtml(c.name)}</span>
+          <span style="color:var(--text2); font-size:12px; margin-left:6px;">${escapeHtml(addrLabel)}</span>
         </span>
       </div>`;
     }
@@ -6817,7 +6786,7 @@ function updateMapSearchChip() {
       chip.style.cssText = 'position:absolute; top:10px; left:10px; right:10px; background:var(--accent); color:#fff; border-radius:var(--radius-sm); padding:8px 14px; z-index:51; font-size:13px; font-weight:600; display:flex; align-items:center; gap:8px; box-shadow:0 2px 12px rgba(0,0,0,0.3);';
       document.getElementById('map').appendChild(chip);
     }
-    chip.innerHTML = `<span style="flex:1;">🔍 "${mapSearchQuery}" 검색 결과만 표시 중</span><button onclick="clearMapSearchFilter(); document.getElementById('search-input').value='';" style="background:none; border:none; color:#fff; font-size:16px; cursor:pointer; padding:0 4px;">✕</button>`;
+    chip.innerHTML = `<span style="flex:1;">🔍 "${escapeHtml(mapSearchQuery)}" 검색 결과만 표시 중</span><button onclick="clearMapSearchFilter(); document.getElementById('search-input').value='';" style="background:none; border:none; color:#fff; font-size:16px; cursor:pointer; padding:0 4px;">✕</button>`;
   } else if (chip) {
     chip.remove();
   }
@@ -6845,7 +6814,7 @@ function renderCategoryManager() {
     return `
     <div class="category-row" data-idx="${i}">
       <span class="drag-handle">⠿</span>
-      <div class="color-swatch" style="background:${cat.color}" onclick="openColorPicker(event, ${i})"></div>
+      <div class="color-swatch" style="background:${safeColor(cat.color)}" onclick="openColorPicker(event, ${i})"></div>
       <input class="category-name-input" value="${escapeHtml(cat.name)}" ${isFixed ? 'readonly style="opacity:0.6;"' : `onchange="renameCategory(${i}, this.value)"`}>
       ${isFixed ? '<span style="width:24px; flex-shrink:0;"></span>' : `<button class="remove-btn" onclick="removeCategory(${i})">−</button>`}
     </div>`;
@@ -6915,7 +6884,7 @@ function openColorPicker(e, catIdx) {
   currentColorTarget = catIdx;
   pendingCustomColor = null;
   const cp = document.getElementById('color-picker');
-  const currentColor = categoryDraft && categoryDraft[catIdx] ? categoryDraft[catIdx].color : '#000000';
+  const currentColor = categoryDraft && categoryDraft[catIdx] ? safeColor(categoryDraft[catIdx].color) : '#000000';
   cp.innerHTML = PALETTE.map(col =>
     `<div class="cp-swatch" style="background:${col}" onclick="pickColor('${col}')"></div>`
   ).join('') + `
@@ -6952,7 +6921,7 @@ function openColorPicker(e, catIdx) {
 // 입력값을 미리보기 동그라미에만 반영, 실제 분류 색상엔 아직 적용 안 함
 function previewCustomColor(val) {
   const v = val.trim();
-  if (/^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/.test(v)) {
+  if (isColor(v)) {
     pendingCustomColor = v;
     const preview = document.getElementById('cp-preview');
     if (preview) preview.style.background = v;
@@ -7320,9 +7289,12 @@ function planImport(file) {
 
   data.categories.forEach(k => {
     const mine = next.categories.find(x => x.id === k.id);
-    if (!mine) { next.categories.push({ id: k.id, name: k.name || '이름 없음', color: k.color || PALETTE[0] }); plan.newCategories++; return; }
+    // 형식이 맞지 않는 색상은 넣지 않고 알립니다. 이미 저장된 값과 같으면 그대로 두고 알리지 않습니다.
+    const color = isColor(k.color) ? k.color : '';
+    if (k.color && !color && !(mine && StorageRules.eq(mine.color, k.color))) skip({ name: k.name || (mine && mine.name) }, '분류 색상', '색상 형식이 올바르지 않음');
+    if (!mine) { next.categories.push({ id: k.id, name: k.name || '이름 없음', color: color || PALETTE[0] }); plan.newCategories++; return; }
     if (k.name) mine.name = k.name;
-    if (k.color) mine.color = k.color;
+    if (color) mine.color = color;
   });
 
   // 주소와 이력의 번호가 지금 어느 고객사에 있는지 적습니다. 번호가 두 고객사에 겹치면 저장할 수 없습니다.
@@ -7392,6 +7364,14 @@ function planImport(file) {
         return;
       }
       const same = mine.logs.find(x => x.id === l.id);
+      // 유형을 확인할 수 없는 이력은 넣지 않고 알립니다. 이미 있는 이력은 유형이 비어 있거나 저장된 값과 같으면 유형을 그대로 두고 나머지만 반영합니다.
+      if (!LOG_TYPE_NAMES.has(l.type)) {
+        if (!same || !(StorageRules.isEmpty(l.type) || StorageRules.eq(same.type, l.type))) {
+          skip(title, [l.date, '컨택 이력'].filter(Boolean).join(' '), '컨택 유형을 확인할 수 없음');
+          return;
+        }
+        delete l.type;
+      }
       if (same) Object.assign(same, l);
       else { mine.logs.push(l); logOwner.set(l.id, c.id); }
     });
@@ -7503,7 +7483,7 @@ async function confirmImport() {
 // 일부만 저장되지 않았을 수 있으므로 전체가 실패한 것으로 안내하지 않습니다.
 function importResultText(result, failedBefore) {
   if (result === 'saved') return '데이터를 가져왔습니다';
-  if (result === 'asking') return '가져온 내용 가운데 일부는 상대가 먼저 고쳐 확인이 필요합니다. 나머지는 저장됩니다';
+  if (result === 'asking') return '가져온 내용 가운데 일부는 상대방이 먼저 고쳐 확인이 필요합니다. 나머지는 저장됩니다';
   if (result === 'failed') {
     const fresh = saveQueue.failedList().filter(r => !failedBefore.has(r.id));
     return fresh.length && fresh.every(isSkippedRecord) ? '데이터를 가져왔습니다. 건너뛴 항목이 있습니다' : '가져온 내용 가운데 일부를 저장하지 못했습니다';
@@ -8283,7 +8263,7 @@ async function handleReimportFile(e) {
     } catch (err) {
       console.error('reimport parse error', err);
       document.getElementById('reimport-body').innerHTML =
-        `<div class="empty-state"><div>⚠️</div>파일을 읽을 수 없습니다<br><small style="margin-top:6px;display:block;color:var(--text2);">${err.message}</small></div>`;
+        `<div class="empty-state"><div>⚠️</div>파일을 읽을 수 없습니다<br><small style="margin-top:6px;display:block;color:var(--text2);">${escapeHtml(err.message)}</small></div>`;
     }
   };
   reader.readAsArrayBuffer(file);
@@ -8302,7 +8282,7 @@ function _reimportItemKey(kind, item) {
 
 function _fmtChanges(changes) {
   const labels = { name: '고객사명', owner: '소유자', category: '분류', memo: '메모', label: '주소구분', address: '주소', detail: '상세주소', contactName: '담당자명', contactPhone: '담당자 전화번호' };
-  return Object.keys(changes).map(k => `${labels[k] || k}: ${changes[k].old || '(비어있음)'} → ${changes[k].new || '(비어있음)'}`).join('<br>');
+  return Object.keys(changes).map(k => `${escapeHtml(labels[k] || k)}: ${escapeHtml(changes[k].old || '(비어있음)')} → ${escapeHtml(changes[k].new || '(비어있음)')}`).join('<br>');
 }
 
 function renderReimportPreview(diff) {
@@ -8310,7 +8290,7 @@ function renderReimportPreview(diff) {
 
   if (diff.warnings.length > 0) {
     groups.push(`<div class="section-divider">⚠️ 참고</div>` +
-      diff.warnings.map(w => `<div style="font-size:12px;color:var(--text2);padding:4px 0;">${w}</div>`).join(''));
+      diff.warnings.map(w => `<div style="font-size:12px;color:var(--text2);padding:4px 0;">${escapeHtml(w)}</div>`).join(''));
   }
 
   if (diff.addedCustomers.length > 0) {
@@ -8320,8 +8300,8 @@ function renderReimportPreview(diff) {
       const logsSuffix = (c.logs && c.logs.length) ? ` · 컨택이력 ${c.logs.length}건` : '';
       html += `<label class="contact-row" style="cursor:pointer;">
         <input type="checkbox" class="reimport-check" data-kind="added" data-key="${key}" checked style="margin-right:8px;">
-        <div><div style="font-weight:600;font-size:13px;">${c.name}</div>
-        <div style="font-size:12px;color:var(--text2);">주소 ${c.addresses.length}건${logsSuffix} · 소유자: ${c.owner || '(비어있음)'}</div></div>
+        <div><div style="font-weight:600;font-size:13px;">${escapeHtml(c.name)}</div>
+        <div style="font-size:12px;color:var(--text2);">주소 ${c.addresses.length}건${logsSuffix} · 소유자: ${escapeHtml(c.owner || '(비어있음)')}</div></div>
       </label>`;
     });
     groups.push(html);
@@ -8334,8 +8314,8 @@ function renderReimportPreview(diff) {
       const key = encodeURIComponent(_reimportItemKey('nameConflict', c));
       const logsSuffix = (c.logs && c.logs.length) ? ` · 컨택이력 ${c.logs.length}건` : '';
       html += `<div class="contact-row" style="flex-direction:column; align-items:stretch; background:#FFFBEA;">
-        <div style="font-weight:600;font-size:13px;">${c.name}</div>
-        <div style="font-size:12px;color:var(--text2); margin-bottom:6px;">이미 '${c.matchedCustomerName}' 고객사가 있습니다 · 주소 ${c.addresses.length}건${logsSuffix}</div>
+        <div style="font-weight:600;font-size:13px;">${escapeHtml(c.name)}</div>
+        <div style="font-size:12px;color:var(--text2); margin-bottom:6px;">이미 '${escapeHtml(c.matchedCustomerName)}' 고객사가 있습니다 · 주소 ${c.addresses.length}건${logsSuffix}</div>
         <div style="display:flex; gap:12px; font-size:12px; flex-wrap:wrap;">
           <label><input type="radio" name="ncgroup_${idx}" class="reimport-nc" data-key="${key}" value="skip" checked> 제외</label>
           <label><input type="radio" name="ncgroup_${idx}" class="reimport-nc" data-key="${key}" value="new"> 새 고객사로 추가</label>
@@ -8351,13 +8331,13 @@ function renderReimportPreview(diff) {
     diff.customerChanges.forEach(c => {
       const parts = [];
       if (Object.keys(c.custChanges).length) parts.push(_fmtChanges(c.custChanges));
-      c.addedAddresses.forEach(a => parts.push(`(신규 주소) ${a.label ? a.label + ': ' : ''}${a.address}`));
+      c.addedAddresses.forEach(a => parts.push(`(신규 주소) ${a.label ? escapeHtml(a.label) + ': ' : ''}${escapeHtml(a.address)}`));
       c.modifiedAddresses.forEach(a => parts.push(_fmtChanges(a.changes)));
-      (c.addedLogs || []).forEach(l => parts.push(`(컨택이력 추가) ${l.date} ${REIMPORT_LOG_TYPE_LABEL[l.type] || l.type}${l.memo ? ': ' + l.memo : ''}`));
+      (c.addedLogs || []).forEach(l => parts.push(`(컨택이력 추가) ${escapeHtml(l.date)} ${escapeHtml(REIMPORT_LOG_TYPE_LABEL[l.type] || l.type)}${l.memo ? ': ' + escapeHtml(l.memo) : ''}`));
       const key = encodeURIComponent(_reimportItemKey('changed', c));
       html += `<label class="contact-row" style="cursor:pointer; align-items:flex-start;">
         <input type="checkbox" class="reimport-check" data-kind="changed" data-key="${key}" checked style="margin-right:8px;margin-top:2px;">
-        <div><div style="font-weight:600;font-size:13px;">${c.customerName}</div>
+        <div><div style="font-weight:600;font-size:13px;">${escapeHtml(c.customerName)}</div>
         <div style="font-size:12px;color:var(--text2);">${parts.join('<br>')}</div></div>
       </label>`;
     });
@@ -8371,7 +8351,7 @@ function renderReimportPreview(diff) {
       const key = encodeURIComponent(_reimportItemKey('addrDeleted', a));
       html += `<label class="contact-row" style="cursor:pointer; background:rgba(255,79,106,0.07);">
         <input type="checkbox" class="reimport-check" data-kind="addrDeleted" data-key="${key}" style="margin-right:8px;">
-        <div><div style="font-weight:600;font-size:13px;">${a.customerName} — 주소 '${a.label}'</div>
+        <div><div style="font-weight:600;font-size:13px;">${escapeHtml(a.customerName)} — 주소 '${escapeHtml(a.label)}'</div>
         <div style="font-size:12px;color:var(--danger);">휴지통 없음 · 삭제하면 복원할 수 없습니다</div></div>
       </label>`;
     });
@@ -8384,7 +8364,7 @@ function renderReimportPreview(diff) {
       const key = encodeURIComponent(_reimportItemKey('deleted', c));
       html += `<label class="contact-row" style="cursor:pointer;">
         <input type="checkbox" class="reimport-check" data-kind="deleted" data-key="${key}" style="margin-right:8px;">
-        <div><div style="font-weight:600;font-size:13px;">${c.customerName}</div>
+        <div><div style="font-weight:600;font-size:13px;">${escapeHtml(c.customerName)}</div>
         <div style="font-size:12px;color:var(--text2);">파일에서 빠짐 → 휴지통으로 이동됩니다(복원 가능)</div></div>
       </label>`;
     });
@@ -8395,12 +8375,12 @@ function renderReimportPreview(diff) {
     let html = `<div class="section-divider">⚠️ 충돌 — 내보내기 이후 다른 곳에서 변경됨 (${diff.conflicts.length}건)</div>
       <div style="font-size:12px;color:var(--text2);margin-bottom:6px;">체크하면 지금 라이브 값을 무시하고 재가져오기 파일 내용으로 덮어씁니다. 체크하지 않으면 그대로 두고 넘어갑니다.</div>`;
     diff.conflicts.forEach(c => {
-      let detail = c.reason || '';
-      if (c.addrConflicts) detail = c.addrConflicts.map(a => a.reason).join('<br>');
+      let detail = escapeHtml(c.reason);
+      if (c.addrConflicts) detail = c.addrConflicts.map(a => escapeHtml(a.reason)).join('<br>');
       const key = encodeURIComponent(_reimportItemKey('conflict', c));
       html += `<label class="contact-row" style="cursor:pointer; align-items:flex-start; background:#FFFBEA;">
         <input type="checkbox" class="reimport-check" data-kind="conflict" data-key="${key}" style="margin-right:8px;margin-top:2px;">
-        <div><div style="font-weight:600;font-size:13px;">${c.customerName}</div>
+        <div><div style="font-weight:600;font-size:13px;">${escapeHtml(c.customerName)}</div>
         <div style="font-size:12px;color:var(--text2);">${detail}</div></div>
       </label>`;
     });
@@ -8609,7 +8589,7 @@ async function applyReimportChanges() {
 const REIMPORT_RESULT = {
   saved: { icon: '✅', text: '반영 완료', more: '' },
   waiting: { icon: '⏳', text: '저장 대기 중입니다', more: '연결되면 자동으로 저장됩니다. 파일을 다시 가져오지 않아도 됩니다.' },
-  asking: { icon: '⚠️', text: '확인이 필요한 고객사가 있습니다', more: '상대가 먼저 고친 고객사만 확인이 필요하고, 나머지는 저장됩니다. 파일을 다시 가져오지 않아도 됩니다.' },
+  asking: { icon: '⚠️', text: '확인이 필요한 고객사가 있습니다', more: '상대방이 먼저 고친 고객사만 확인이 필요하고, 나머지는 저장됩니다. 파일을 다시 가져오지 않아도 됩니다.' },
   failed: { icon: '⚠️', text: '일부를 저장하지 못했습니다', more: '저장하지 못한 내용은 이 기기에 따로 보관했습니다.' },
   unrecorded: { icon: '⚠️', text: '기기에 기록하지 못했습니다', more: '저장이 끝날 때까지 앱을 닫지 마세요.' },
   unchanged: { icon: '✅', text: '변경된 내용이 없습니다', more: '' },
@@ -8617,8 +8597,8 @@ const REIMPORT_RESULT = {
 };
 function _reimportSummary(result, plan) {
   const r = REIMPORT_RESULT[result], n = plan.count;
-  let html = `<div class="empty-state"><div>${r.icon}</div>${r.text}<br><small style="margin-top:6px;display:block;color:var(--text2);">`
-    + (r.more ? r.more + '<br>' : '')
+  let html = `<div class="empty-state"><div>${r.icon}</div>${escapeHtml(r.text)}<br><small style="margin-top:6px;display:block;color:var(--text2);">`
+    + (r.more ? escapeHtml(r.more) + '<br>' : '')
     + `추가 ${n.added}건 · 컨택이력 ${n.addedLog}건 · 이름중복 병합 ${n.merged}건 · 주소추가 ${n.addedAddr}건 · 수정 ${n.modified}건 · 주소삭제 ${n.deletedAddr}건 · 고객사삭제 ${n.deletedCust}건`
     + `</small></div>`;
   if (plan.skipped.length > 0) {
@@ -8702,7 +8682,6 @@ function filterDailyCustomers() {
   const filtered = customers.filter(c => c.name.toLowerCase().includes(q)).slice(0, 8);
   if (filtered.length === 0) { results.style.display = 'none'; return; }
   results.innerHTML = filtered.map(c => {
-    const safeName = c.name.replace(/'/g, "\\'");
     const addrs = c.addresses || [];
     const dot = `<span class="legend-dot" style="background:${getCategoryColor(c.category)};display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;flex-shrink:0;"></span>`;
 
@@ -8710,21 +8689,21 @@ function filterDailyCustomers() {
       // 주소가 0~1개면 굳이 펼칠 필요 없이 바로 선택
       const addrId = addrs[0]?.id || null;
       return `<div style="padding:10px 12px; cursor:pointer; font-size:14px; border-bottom:1px solid var(--border); display:flex; align-items:center;"
-        onmousedown="selectDailyCustomer('${c.id}', '${safeName}', ${addrId ? `'${addrId}'` : 'null'})">
-        ${dot}${c.name}
+        data-id="${escapeHtml(c.id)}" data-name="${escapeHtml(c.name)}" data-addr="${escapeHtml(addrId)}" onmousedown="selectDailyCustomer(this.dataset.id, this.dataset.name, this.dataset.addr || null)">
+        ${dot}${escapeHtml(c.name)}
       </div>`;
     }
 
     // 주소가 여러 개면 업체명+개수만 먼저 보여주고, 누르면 하위에 주소 목록을 펼친다
     const subItems = addrs.map(a => `
       <div style="padding:8px 12px 8px 30px; cursor:pointer; font-size:13px; color:var(--text2); border-bottom:1px solid var(--border);"
-        onmousedown="selectDailyCustomer('${c.id}', '${safeName}', '${a.id}')">
-        └ ${a.label || a.address}
+        data-id="${escapeHtml(c.id)}" data-name="${escapeHtml(c.name)}" data-addr="${escapeHtml(a.id)}" onmousedown="selectDailyCustomer(this.dataset.id, this.dataset.name, this.dataset.addr)">
+        └ ${escapeHtml(a.label || a.address)}
       </div>`).join('');
     return `<div>
       <div style="padding:10px 12px; cursor:pointer; font-size:14px; border-bottom:1px solid var(--border); display:flex; align-items:center;"
         onclick="this.nextElementSibling.style.display = this.nextElementSibling.style.display==='block' ? 'none' : 'block'; this.querySelector('.expand-arrow').textContent = this.nextElementSibling.style.display==='block' ? '▴' : '▾';">
-        ${dot}${c.name} · ${addrs.length}개 주소 <span class="expand-arrow" style="margin-left:auto; color:var(--text2); font-size:11px;">▾</span>
+        ${dot}${escapeHtml(c.name)} · ${addrs.length}개 주소 <span class="expand-arrow" style="margin-left:auto; color:var(--text2); font-size:11px;">▾</span>
       </div>
       <div style="display:none;">${subItems}</div>
     </div>`;
@@ -8761,7 +8740,7 @@ function populateDailyAddressSelect(custId) {
     return;
   }
   sel.innerHTML = addrs.map(a =>
-    `<option value="${a.id}">${a.label || a.address}</option>`
+    `<option value="${escapeHtml(a.id)}">${escapeHtml(a.label || a.address)}</option>`
   ).join('');
   group.style.display = 'block';
 }
@@ -8785,7 +8764,7 @@ function getFilteredLogs() {
     (c.logs || []).forEach(l => {
       if (typeFilter !== 'all' && l.type !== typeFilter) return;
       if (q && !c.name.toLowerCase().includes(q)) return;
-      allLogs.push({ customerName: c.name, customerId: c.id, color: getCategoryColor(c.category), ...l });
+      allLogs.push({ ...l, customerName: c.name, customerId: c.id, color: getCategoryColor(c.category) });
     });
   });
   return allLogs;
@@ -8803,12 +8782,12 @@ function renderHistoryBody() {
   if (historySortMode === 'date') {
     allLogs.sort((a, b) => b.date.localeCompare(a.date));
     body.innerHTML = allLogs.map(l => `
-      <div class="log-row" style="cursor:pointer;" onclick="openDetail('${l.customerId}'); closeSheet('history-sheet');">
-        <span class="log-type-badge log-type-${l.type}">${l.type==='visit'?'방문':l.type==='call'?'전화':'메시지'}</span>
-        <span style="font-size:12px;color:var(--text2);white-space:nowrap;">${l.date}</span>
+      <div class="log-row" style="cursor:pointer;" data-id="${escapeHtml(l.customerId)}" onclick="openDetail(this.dataset.id); closeSheet('history-sheet');">
+        <span class="log-type-badge log-type-${logTypeInfo(l.type).key}">${logTypeInfo(l.type).name}</span>
+        <span style="font-size:12px;color:var(--text2);white-space:nowrap;">${escapeHtml(l.date)}</span>
         <span class="legend-dot" style="background:${l.color};width:8px;height:8px;flex-shrink:0;"></span>
-        <span class="log-memo" style="font-weight:600;">${l.customerName}</span>
-        <span class="log-memo" style="color:var(--text2);">${l.memo||''}</span>
+        <span class="log-memo" style="font-weight:600;">${escapeHtml(l.customerName)}</span>
+        <span class="log-memo" style="color:var(--text2);">${escapeHtml(l.memo)}</span>
       </div>`).join('');
   } else {
     // 고객사순
@@ -8822,16 +8801,16 @@ function renderHistoryBody() {
 
     body.innerHTML = groups.map(g => `
       <div style="margin-bottom:12px;">
-        <div style="display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--border);cursor:pointer;" onclick="openDetail('${g.logs[0].customerId}'); closeSheet('history-sheet');">
+        <div style="display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--border);cursor:pointer;" data-id="${escapeHtml(g.logs[0].customerId)}" onclick="openDetail(this.dataset.id); closeSheet('history-sheet');">
           <span class="legend-dot" style="background:${g.color};width:10px;height:10px;flex-shrink:0;"></span>
-          <span style="font-weight:700;font-size:14px;">${g.name}</span>
+          <span style="font-weight:700;font-size:14px;">${escapeHtml(g.name)}</span>
           <span style="font-size:12px;color:var(--text2);">(${g.logs.length}건)</span>
         </div>
         ${g.logs.map(l => `
           <div class="log-row" style="padding-left:14px;">
-            <span class="log-type-badge log-type-${l.type}">${l.type==='visit'?'방문':l.type==='call'?'전화':'메시지'}</span>
-            <span style="font-size:12px;color:var(--text2);white-space:nowrap;">${l.date}</span>
-            <span class="log-memo" style="color:var(--text2);">${l.memo||''}</span>
+            <span class="log-type-badge log-type-${logTypeInfo(l.type).key}">${logTypeInfo(l.type).name}</span>
+            <span style="font-size:12px;color:var(--text2);white-space:nowrap;">${escapeHtml(l.date)}</span>
+            <span class="log-memo" style="color:var(--text2);">${escapeHtml(l.memo)}</span>
           </div>`).join('')}
       </div>`).join('');
   }
@@ -8874,7 +8853,6 @@ function exportHistoryPDF() {
 
   closeAllSheets();
 
-  const typeLabel = { visit: '방문', call: '전화', sms: '메시지' };
   const todayStr = new Date().toLocaleDateString('ko-KR');
 
   let html = `<!DOCTYPE html>
@@ -8893,6 +8871,7 @@ function exportHistoryPDF() {
     .b-visit { background:#dbe7ff; color:#2952cc; }
     .b-call { background:#d4f7e6; color:#1f9d63; }
     .b-sms { background:#fff0d6; color:#cc8a1f; }
+    .b-unknown { background:#eeeeee; color:#777777; }
     @media print { .print-btn { display:none; } }
   </style></head><body>
   <button class="print-btn" onclick="window.print()">🖨️ 인쇄 / PDF로 저장</button>
@@ -8901,10 +8880,10 @@ function exportHistoryPDF() {
   `;
 
   groups.forEach(g => {
-    html += `<div class="company"><div class="company-name">${g.name} (${g.logs.length}건)</div><table>
+    html += `<div class="company"><div class="company-name">${escapeHtml(g.name)} (${g.logs.length}건)</div><table>
       <tr><th style="width:80px;">날짜</th><th style="width:60px;">유형</th><th>메모</th></tr>`;
     g.logs.forEach(l => {
-      html += `<tr><td>${l.date}</td><td><span class="badge b-${l.type}">${typeLabel[l.type]}</span></td><td>${l.memo||''}</td></tr>`;
+      html += `<tr><td>${escapeHtml(l.date)}</td><td><span class="badge b-${logTypeInfo(l.type).key}">${logTypeInfo(l.type).name}</span></td><td>${escapeHtml(l.memo)}</td></tr>`;
     });
     html += `</table></div>`;
   });
@@ -9012,10 +8991,10 @@ function renderRemindList() {
       const logs = [...(c.logs||[])].sort((a,b)=>b.date.localeCompare(a.date));
       const last = logs[0];
       const diff = Math.floor((new Date() - new Date(last.date)) / (1000*60*60*24));
-      return `<div class="contact-row" style="cursor:pointer;" onclick="openDetail('${c.id}'); closeSheet('remind-sheet')">
+      return `<div class="contact-row" style="cursor:pointer;" data-id="${escapeHtml(c.id)}" onclick="openDetail(this.dataset.id); closeSheet('remind-sheet')">
         <div style="flex:1;">
-          <div style="font-weight:600;font-size:14px;">${c.name}</div>
-          <div style="font-size:12px;color:var(--danger);">마지막 컨택: ${last.date} (${diff}일 전)</div>
+          <div style="font-weight:600;font-size:14px;">${escapeHtml(c.name)}</div>
+          <div style="font-size:12px;color:var(--danger);">마지막 컨택: ${escapeHtml(last.date)} (${diff}일 전)</div>
         </div>
         <span style="color:var(--text2);">›</span>
       </div>`;
@@ -9075,8 +9054,8 @@ function filterOriginCustomers() {
   if (matches.length === 0) { results.style.display = 'none'; return; }
   results.innerHTML = matches.slice(0,8).map((m,i) => `
     <div style="padding:10px 12px; cursor:pointer; font-size:13px; border-bottom:1px solid var(--border);"
-      onmousedown="selectOriginCustomer(${m.lat}, ${m.lng}, '${(m.name + (m.label?' ('+m.label+')':'')).replace(/'/g,"\'")}')">
-      ${m.name}${m.label ? ' <span style="color:var(--text2);font-size:11px;">('+m.label+')</span>' : ''}
+      data-lat="${escapeHtml(m.lat)}" data-lng="${escapeHtml(m.lng)}" data-name="${escapeHtml(m.name + (m.label ? ' (' + m.label + ')' : ''))}" onmousedown="selectOriginCustomer(Number(this.dataset.lat), Number(this.dataset.lng), this.dataset.name)">
+      ${escapeHtml(m.name)}${m.label ? ' <span style="color:var(--text2);font-size:11px;">('+escapeHtml(m.label)+')</span>' : ''}
     </div>`).join('');
   results.style.display = 'block';
 }
@@ -9217,9 +9196,9 @@ function renderRoutePicker() {
       const stopKey = comp.custId + '_0';
       const displayName = comp.name + (a.label ? ' (' + a.label + ')' : '');
       return `
-      <div class="route-stop-row" style="cursor:pointer;" onclick="addRouteStop('${comp.custId}', 0, '${a.lat}', '${a.lng}', '${displayName.replace(/'/g,"\\'")}')">
+      <div class="route-stop-row" style="cursor:pointer;" data-id="${escapeHtml(comp.custId)}" data-lat="${escapeHtml(a.lat)}" data-lng="${escapeHtml(a.lng)}" data-name="${escapeHtml(displayName)}" onclick="addRouteStop(this.dataset.id, 0, this.dataset.lat, this.dataset.lng, this.dataset.name)">
         <span class="legend-dot" style="background:${color};width:10px;height:10px;flex-shrink:0;"></span>
-        <span class="route-stop-name">${comp.name}${a.label ? ' <span style="color:var(--text2);font-weight:400;">(' + a.label + ')</span>' : ''}</span>
+        <span class="route-stop-name">${escapeHtml(comp.name)}${a.label ? ' <span style="color:var(--text2);font-weight:400;">(' + escapeHtml(a.label) + ')</span>' : ''}</span>
         <span style="font-size:11px;color:var(--success);">${routeStops.find(r=>r.stopKey===stopKey)?'✓':''}</span>
       </div>`;
     } else {
@@ -9228,8 +9207,8 @@ function renderRoutePicker() {
         const stopKey = comp.custId + '_' + idx;
         const displayName = comp.name + (a.label ? ' (' + a.label + ')' : ' (주소' + (idx+1) + ')');
         return `
-        <div class="route-stop-row" style="cursor:pointer; padding-left:24px;" onclick="addRouteStop('${comp.custId}', ${idx}, '${a.lat}', '${a.lng}', '${displayName.replace(/'/g,"\\'")}')">
-          <span class="route-stop-name">${a.label || '주소' + (idx+1)}</span>
+        <div class="route-stop-row" style="cursor:pointer; padding-left:24px;" data-id="${escapeHtml(comp.custId)}" data-idx="${idx}" data-lat="${escapeHtml(a.lat)}" data-lng="${escapeHtml(a.lng)}" data-name="${escapeHtml(displayName)}" onclick="addRouteStop(this.dataset.id, Number(this.dataset.idx), this.dataset.lat, this.dataset.lng, this.dataset.name)">
+          <span class="route-stop-name">${escapeHtml(a.label || '주소' + (idx+1))}</span>
           <span style="font-size:11px;color:var(--success);">${routeStops.find(r=>r.stopKey===stopKey)?'✓':''}</span>
         </div>`;
       }).join('');
@@ -9237,7 +9216,7 @@ function renderRoutePicker() {
       <div class="route-company-group">
         <div class="route-stop-row" style="cursor:pointer;" onclick="toggleRouteCompany(this)">
           <span class="legend-dot" style="background:${color};width:10px;height:10px;flex-shrink:0;"></span>
-          <span class="route-stop-name">${comp.name}</span>
+          <span class="route-stop-name">${escapeHtml(comp.name)}</span>
           <span style="font-size:11px;color:var(--text2);">${comp.addrs.length}곳 ▾</span>
         </div>
         <div class="route-company-sub" style="display:none;">${subItems}</div>
@@ -9303,7 +9282,7 @@ function renderRouteStops() {
     return `
     <div class="route-stop-row" data-idx="${i}">
       <div class="route-stop-num" style="background:${color};">${i+1}</div>
-      <span class="route-stop-name">${s.name}</span>
+      <span class="route-stop-name">${escapeHtml(s.name)}</span>
       <span class="route-stop-time" style="color:${color};">${segTime}</span>
       <span class="drag-handle">⠿</span>
       <button class="route-stop-remove" onclick="removeRouteStop(${i})">−</button>
@@ -9389,10 +9368,10 @@ function renderRouteHistory() {
   container.innerHTML = `<div style="font-size:11px; color:var(--text2); margin:8px 0 4px; font-weight:600;">최근 경로 (좌우로 밀어서 전체 확인)</div>` +
     routeHistory.map(h => `
       <div class="route-stop-row" style="align-items:center;">
-        <div class="route-hist-label" onclick="if(this.dataset.dragMoved==='1'){this.dataset.dragMoved='';return;} loadRouteFromHistory('${h.id}')">
-          <span style="font-size:12px;">${h.label}</span>
+        <div class="route-hist-label" data-id="${escapeHtml(h.id)}" onclick="if(this.dataset.dragMoved==='1'){this.dataset.dragMoved='';return;} loadRouteFromHistory(this.dataset.id)">
+          <span style="font-size:12px;">${escapeHtml(h.label)}</span>
         </div>
-        <button class="route-stop-remove" onclick="event.stopPropagation(); removeRouteHistory('${h.id}')">−</button>
+        <button class="route-stop-remove" data-id="${escapeHtml(h.id)}" onclick="event.stopPropagation(); removeRouteHistory(this.dataset.id)">−</button>
       </div>`).join('');
   container.querySelectorAll('.route-hist-label').forEach(enableDragScroll);
 }

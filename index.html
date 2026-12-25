@@ -3819,7 +3819,7 @@ async function saveScreen(intent, okText, options) {
     else if (okText) showToast(okText);
   }
   if (!activeSaves) { const rest = heldNotices; heldNotices = []; rest.forEach(tellNotice); }
-  if (result === 'waiting' && !offlineMode && saveQueue.state().login) signInAgain();
+  if ((result === 'waiting' || result === 'unrecorded') && !offlineMode && saveQueue.state().login) signInAgain();
   return { result, damaged };
 }
 
@@ -3862,7 +3862,7 @@ function serverNoticeText(notices) {
 }
 
 // ── 저장 상태 표시 ──
-// 앞의 것이 먼저입니다. 가장 앞의 것과 저장 대기 건수를 함께 보이고, 「이전 자료로 표시 중」은 항상 함께 보입니다.
+// 앞의 것이 먼저입니다. 가장 앞의 것과 저장 대기 건수를 함께 보이고, 「로그인 필요」와 「이전 자료로 표시 중」은 항상 함께 보입니다.
 function saveStatusItems(s) {
   const waiting = s.waiting + s.leftBehind, brief = isBriefSaving(s), items = [];
   const add = (on, kind, text) => { if (on) items.push({ kind, text }); };
@@ -3876,7 +3876,8 @@ function saveStatusItems(s) {
   add(s.failed > 0, 'failed', '저장하지 못한 내용 ' + s.failed + '건');
   add(waiting > 0 && !brief, 'waiting', '저장 대기 ' + waiting + '건');
   add(s.otherAccount > 0, 'other-account', '다른 계정의 저장 대기 ' + s.otherAccount + '건');
-  return items.filter((x, i) => i === 0 || x.kind === 'old-data' || x.kind === 'waiting');
+  // 로그인이 필요한 것은 앞에 다른 항목이 있어도 함께 표시합니다. 로그인하지 않으면 저장이 끝나지 않기 때문입니다.
+  return items.filter((x, i) => i === 0 || x.kind === 'login' || x.kind === 'old-data' || x.kind === 'waiting');
 }
 // 평소의 저장은 1~2초에 끝나므로, 막힘없이 전송 중이면 3초가 지난 뒤부터 저장 대기로 표시합니다. 저장할 때마다 줄이
 // 나타났다 사라지면 지도가 위아래로 움직입니다.
@@ -3907,7 +3908,7 @@ function renderSaveStatus() {
 function tapSaveStatus() {
   const top = queueState ? saveStatusItems(queueState)[0] : null;
   if (!top) return;
-  if (top.kind === 'login') { signInAgain(); return; }
+  if (queueState.login && top.kind !== 'reload') { signInAgain(); return; }
   if (top.kind === 'reload') {
     if (queueState.recorded) location.reload();
     else showGenericConfirm('기기에 기록하지 못한 내용이 있습니다. 새로 고치면 그 내용이 사라집니다. 계속할까요?', () => location.reload());
@@ -5980,11 +5981,11 @@ function renderListBody() {
   });
 
   // 같은 고객사명끼리 폴더로 묶기 (수동 폴더에 안 들어간 나머지만)
-  const grouped = {};
-  const nameOrder = [];
+  // 고객사명을 객체의 항목 이름으로 쓰면 「constructor」 같은 이름에서 오류가 나므로 Map 으로 묶습니다.
+  const grouped = new Map();
   rest.forEach(c => {
-    if (!grouped[c.name]) { grouped[c.name] = []; nameOrder.push(c.name); }
-    grouped[c.name].push(c);
+    if (!grouped.has(c.name)) grouped.set(c.name, []);
+    grouped.get(c.name).push(c);
   });
 
   const renderCustomerRow = (c, indented) => {
@@ -6028,8 +6029,7 @@ function renderListBody() {
     });
   }
 
-  nameOrder.forEach(name => {
-    const group = grouped[name];
+  grouped.forEach((group, name) => {
     const allLogs = group.flatMap(c => c.logs || []);
     const lastAny = [...allLogs].sort((a,b) => b.date.localeCompare(a.date))[0];
 
@@ -7866,6 +7866,14 @@ function buildExportRows(liveCustomers, liveCategories) {
   return { rowsOut, metaRows };
 }
 
+// "기존 고객사" 시트 한 행의 컨택이력 칸을 { date, typeLabel, memo } 로 읽습니다.
+function _fileLogFields(row) {
+  let date = (row['컨택날짜'] || '').toString().trim();
+  if (row['컨택날짜'] instanceof Date) date = row['컨택날짜'].toISOString().slice(0, 10);
+  else if (/^\d{4}-\d{2}-\d{2}/.test(date)) date = date.slice(0, 10);
+  return { date, typeLabel: (row['컨택유형'] || '').toString().trim(), memo: (row['컨택메모'] || '').toString().trim() };
+}
+
 // existingRows("기존 고객사" 시트) + metaRows(내보내기 시점 스냅샷) + newRows("신규 추가" 시트) +
 // liveCustomers(비교 대상 라이브 데이터, 최초 미리보기 때는 현재 customers[], 반영 직전
 // 재검증 때는 새로 fetch한 데이터)를 받아 추가/수정/삭제/충돌/이름중복 후보를 계산한다.
@@ -7945,7 +7953,9 @@ function computeReimportDiff(existingRows, metaRows, newRows, liveCustomers, liv
     const liveAddrById = new Map((live.addresses || []).map(a => [a.id, a]));
     const addedAddresses = [];
     const modifiedAddresses = [];
-    const addedLogs = []; // [{ addressId, type, date, memo }] - 이 주소에 새로 추가할 컨택이력
+    const addedLogs = []; // [{ addressId, type, date, memo }] - 이 주소에 새로 추가할 컨택이력(신규 주소의 이력은 addedAddresses 의 logs)
+    // 한 파일의 여러 행에 같은 이력을 적었으면 한 번만 추가합니다.
+    const addLog = log => { if (!addedLogs.some(l => l.addressId === log.addressId && l.type === log.type && l.date === log.date && l.memo === log.memo)) addedLogs.push(log); };
     const addrConflicts = [];
     const remainingAddrIdsForCust = new Set();
 
@@ -7957,7 +7967,14 @@ function computeReimportDiff(existingRows, metaRows, newRows, liveCustomers, liv
       if (addrId) {
         const liveAddr = liveAddrById.get(addrId);
         if (!liveAddr) {
-          addrConflicts.push({ addressId: addrId, reason: '이 주소는 내보내기 이후 다른 곳에서 이미 삭제되었거나 ID가 훼손되었습니다.' });
+          // 행이 비어 있으면 삭제하려던 주소이므로 반영하지 못하는 값이 없습니다. 값이 있으면 어느 주소인지 함께 알립니다.
+          const lostAddress = rowBlank ? '' : ((r['주소'] || '').trim() || (r['주소구분'] || '').trim() || '주소 없음');
+          addrConflicts.push({
+            addressId: addrId, lostAddress,
+            reason: lostAddress
+              ? `파일의 주소 '${lostAddress}' — 내보내기 이후 다른 곳에서 이미 삭제되었거나 ID가 훼손되어 반영하지 않습니다.`
+              : '이 주소는 내보내기 이후 다른 곳에서 이미 삭제되었거나 ID가 훼손되었습니다.',
+          });
           return;
         }
         if (rowBlank) return; // remainingAddrIdsForCust에 안 넣음 -> 아래에서 자동으로 삭제 후보 처리
@@ -7965,10 +7982,9 @@ function computeReimportDiff(existingRows, metaRows, newRows, liveCustomers, liv
         const liveRecentLog = _recentLogFields(live, addrId);
         const liveChecksumNow = _simpleChecksum(_checksumInputForAddress(live.name, live.owner, liveCatName, live.memo, liveAddr, liveRecentLog));
         const fileChecksum = (r['_체크섬'] || '').toString();
-        if (fileChecksum && liveChecksumNow !== fileChecksum) {
-          addrConflicts.push({ addressId: addrId, reason: '이 고객사(또는 이 주소)는 내보내기 이후 다른 곳에서 이미 변경된 것으로 보입니다.' });
-          return;
-        }
+        // 충돌한 주소도 파일의 값과 새 이력을 구합니다. 미리보기에 표시하고, 사용자가 선택하면 저장합니다.
+        const conflicted = !!fileChecksum && liveChecksumNow !== fileChecksum;
+        if (conflicted) addrConflicts.push({ addressId: addrId, reason: '이 고객사(또는 이 주소)는 내보내기 이후 다른 곳에서 이미 변경된 것으로 보입니다.' });
         const newAddrVals = {
           label: (r['주소구분'] || '').trim(), address: (r['주소'] || '').trim(), detail: (r['상세주소'] || '').trim(),
           contactName: (r['담당자명'] || '').trim(), contactPhone: (r['담당자 전화번호'] || '').trim(),
@@ -7982,11 +7998,7 @@ function computeReimportDiff(existingRows, metaRows, newRows, liveCustomers, liv
 
         // 컨택이력 칸(컨택날짜/컨택유형/컨택메모): 값을 그대로 두면(=liveRecentLog와 동일) 아무 일도
         // 안 하고, 비우면(날짜 없음) 기존 이력을 그대로 두며(삭제 안 함), 다르게 바꾸면 새 이력을 추가한다.
-        let fileLogDateRaw = (r['컨택날짜'] || '').toString().trim();
-        if (r['컨택날짜'] instanceof Date) fileLogDateRaw = r['컨택날짜'].toISOString().slice(0, 10);
-        else if (/^\d{4}-\d{2}-\d{2}/.test(fileLogDateRaw)) fileLogDateRaw = fileLogDateRaw.slice(0, 10);
-        const fileLogTypeLabel = (r['컨택유형'] || '').toString().trim();
-        const fileLogMemo = (r['컨택메모'] || '').toString().trim();
+        const { date: fileLogDateRaw, typeLabel: fileLogTypeLabel, memo: fileLogMemo } = _fileLogFields(r);
         if (fileLogDateRaw) {
           const logChanged = fileLogDateRaw !== liveRecentLog.date || fileLogTypeLabel !== liveRecentLog.typeLabel || fileLogMemo !== liveRecentLog.memo;
           if (logChanged) {
@@ -7994,21 +8006,51 @@ function computeReimportDiff(existingRows, metaRows, newRows, liveCustomers, liv
             if (!logType) {
               result.warnings.push(`'${live.name}' 고객사의 '${newAddrVals.label || newAddrVals.address}' 주소는 컨택유형이 방문/전화/메시지 중 하나로 명확하지 않아 컨택이력을 추가하지 않았습니다.`);
             } else {
-              addedLogs.push({ addressId: addrId, type: logType, date: fileLogDateRaw, memo: fileLogMemo });
+              // 충돌한 주소는 최근 이력이 바뀌었을 수 있어, 파일에 있던 이전 이력이 새 이력으로 보일 수 있습니다. 내보낸 뒤
+              // 수정하지 않은 행이거나 같은 이력이 이미 있으면 추가하지 않습니다.
+              const untouched = () => fileChecksum === _simpleChecksum(_checksumInputForAddress(
+                (r['고객사명'] || '').trim(), (r['소유자'] || '').trim(), (r['분류'] || '').trim(), (r['메모'] || '').trim(),
+                newAddrVals, { date: fileLogDateRaw, typeLabel: fileLogTypeLabel, memo: fileLogMemo }));
+              const recorded = () => (live.logs || []).some(l => l.addressId === addrId && l.type === logType && l.date === fileLogDateRaw && (l.memo || '').trim() === fileLogMemo);
+              if (!conflicted || (!untouched() && !recorded())) addLog({ addressId: addrId, type: logType, date: fileLogDateRaw, memo: fileLogMemo });
             }
           }
         }
-      } else if (hasAddrText) {
-        addedAddresses.push({
-          label: (r['주소구분'] || '').trim(), address: (r['주소'] || '').trim(), detail: (r['상세주소'] || '').trim(),
-          contactName: (r['담당자명'] || '').trim(), contactPhone: (r['담당자 전화번호'] || '').trim(),
-        });
       } else if (!rowBlank) {
+        // 주소 번호가 없는 행 - 주소가 없던 고객사의 행이거나 새로 추가한 행입니다. 주소를 적었으면 신규 주소로 추가합니다.
+        // 내보낸 행(체크섬이 있음)은 그 뒤에 고객사가 바뀌었는지 확인합니다.
         const liveChecksumNow = _simpleChecksum(_checksumInputForAddress(live.name, live.owner, liveCatName, live.memo, { label: '', address: '', detail: '', contactName: '', contactPhone: '' }, { date: '', typeLabel: '', memo: '' }));
         const fileChecksum = (r['_체크섬'] || '').toString();
         if (fileChecksum && liveChecksumNow !== fileChecksum) {
           addrConflicts.push({ addressId: null, reason: '이 고객사는 내보내기 이후 다른 곳에서 이미 변경된 것으로 보입니다.' });
         }
+        // 내보낼 때 이 행의 이력 칸은 비어 있으므로, 날짜가 있으면 새로 적은 이력입니다.
+        const fields = _fileLogFields(r), type = REIMPORT_LOG_TYPE_MAP[fields.typeLabel];
+        if (fields.date && !type) {
+          result.warnings.push(`'${live.name}' 고객사의 컨택날짜(${fields.date}) 행은 컨택유형이 방문/전화/메시지 중 하나로 명확하지 않아 컨택이력을 추가하지 않았습니다.`);
+        }
+        if (!fields.date && (fields.typeLabel || fields.memo)) {
+          result.warnings.push(`'${live.name}' 고객사는 컨택날짜가 입력되지 않은 행의 컨택이력을 추가하지 않았습니다. 날짜를 함께 입력하십시오.`);
+        }
+        const log = fields.date && type ? { type, date: fields.date, memo: fields.memo } : null;
+        const recorded = addressId => (live.logs || []).some(l => (l.addressId || null) === addressId && l.type === log.type && l.date === log.date && (l.memo || '').trim() === log.memo);
+        if (!hasAddrText && ['주소구분', '상세주소', '담당자명', '담당자 전화번호'].some(f => (r[f] || '').trim())) {
+          result.warnings.push(`'${live.name}' 고객사는 주소가 입력되지 않은 행의 주소구분 · 상세주소 · 담당자 정보를 추가하지 않았습니다. 주소를 함께 입력하십시오.`);
+        }
+        const added = {
+          label: (r['주소구분'] || '').trim(), address: (r['주소'] || '').trim(), detail: (r['상세주소'] || '').trim(),
+          contactName: (r['담당자명'] || '').trim(), contactPhone: (r['담당자 전화번호'] || '').trim(),
+        };
+        // 같은 파일을 다시 가져오면 이미 추가한 주소와 이력이 다시 나옵니다. 다섯 값이 모두 같은 주소가 있으면 그 주소로 보고, 같은
+        // 이력은 추가하지 않습니다. 같은 신규 주소를 여러 행에 적었으면 주소 하나에 이력을 모읍니다. 주소를 적지 않은 이력은 고객사
+        // 공용 이력입니다.
+        const isSame = a => Object.keys(added).every(f => (a[f] || '').trim() === added[f]);
+        const existing = hasAddrText ? (live.addresses || []).find(isSame) : null;
+        if (hasAddrText && !existing) {
+          let fresh = addedAddresses.find(isSame);
+          if (!fresh) addedAddresses.push(fresh = { ...added, logs: [] });
+          if (log && !fresh.logs.some(l => l.type === log.type && l.date === log.date && l.memo === log.memo)) fresh.logs.push(log);
+        } else if (log && !recorded(existing ? existing.id : null)) addLog({ addressId: existing ? existing.id : null, ...log });
       }
     });
 
@@ -8033,7 +8075,7 @@ function computeReimportDiff(existingRows, metaRows, newRows, liveCustomers, liv
     if (anyConflict) {
       result.conflicts.push({
         type: 'customer_partial_conflict', customerId: custId, customerName: live.name,
-        addrConflicts, custChanges, addedAddresses, modifiedAddresses,
+        addrConflicts, custChanges, addedAddresses, modifiedAddresses, addedLogs,
       });
     } else if (anyChange) {
       result.customerChanges.push({ customerId: custId, customerName: live.name, custChanges, addedAddresses, modifiedAddresses, addedLogs });
@@ -8285,6 +8327,20 @@ function _fmtChanges(changes) {
   return Object.keys(changes).map(k => `${escapeHtml(labels[k] || k)}: ${escapeHtml(changes[k].old || '(비어있음)')} → ${escapeHtml(changes[k].new || '(비어있음)')}`).join('<br>');
 }
 
+// 한 고객사에서 바뀌는 내용의 표시 문구입니다. 수정 구역과 충돌 구역이 함께 씁니다.
+function _reimportChangeParts(c) {
+  const parts = [];
+  if (Object.keys(c.custChanges || {}).length) parts.push(_fmtChanges(c.custChanges));
+  const logPart = l => parts.push(`(컨택이력 추가) ${escapeHtml(l.date)} ${escapeHtml(REIMPORT_LOG_TYPE_LABEL[l.type] || l.type)}${l.memo ? ': ' + escapeHtml(l.memo) : ''}`);
+  (c.addedAddresses || []).forEach(a => {
+    parts.push(`(신규 주소) ${a.label ? escapeHtml(a.label) + ': ' : ''}${escapeHtml(a.address)}`);
+    (a.logs || []).forEach(logPart);
+  });
+  (c.modifiedAddresses || []).forEach(a => parts.push(_fmtChanges(a.changes)));
+  (c.addedLogs || []).forEach(logPart);
+  return parts;
+}
+
 function renderReimportPreview(diff) {
   const groups = [];
 
@@ -8313,7 +8369,7 @@ function renderReimportPreview(diff) {
     diff.nameConflicts.forEach((c, idx) => {
       const key = encodeURIComponent(_reimportItemKey('nameConflict', c));
       const logsSuffix = (c.logs && c.logs.length) ? ` · 컨택이력 ${c.logs.length}건` : '';
-      html += `<div class="contact-row" style="flex-direction:column; align-items:stretch; background:#FFFBEA;">
+      html += `<div class="contact-row" style="flex-direction:column; align-items:stretch; background:rgba(255,179,71,0.12);">
         <div style="font-weight:600;font-size:13px;">${escapeHtml(c.name)}</div>
         <div style="font-size:12px;color:var(--text2); margin-bottom:6px;">이미 '${escapeHtml(c.matchedCustomerName)}' 고객사가 있습니다 · 주소 ${c.addresses.length}건${logsSuffix}</div>
         <div style="display:flex; gap:12px; font-size:12px; flex-wrap:wrap;">
@@ -8329,11 +8385,7 @@ function renderReimportPreview(diff) {
   if (diff.customerChanges.length > 0) {
     let html = `<div class="section-divider">✏️ 수정 예정 (${diff.customerChanges.length}건)</div>`;
     diff.customerChanges.forEach(c => {
-      const parts = [];
-      if (Object.keys(c.custChanges).length) parts.push(_fmtChanges(c.custChanges));
-      c.addedAddresses.forEach(a => parts.push(`(신규 주소) ${a.label ? escapeHtml(a.label) + ': ' : ''}${escapeHtml(a.address)}`));
-      c.modifiedAddresses.forEach(a => parts.push(_fmtChanges(a.changes)));
-      (c.addedLogs || []).forEach(l => parts.push(`(컨택이력 추가) ${escapeHtml(l.date)} ${escapeHtml(REIMPORT_LOG_TYPE_LABEL[l.type] || l.type)}${l.memo ? ': ' + escapeHtml(l.memo) : ''}`));
+      const parts = _reimportChangeParts(c);
       const key = encodeURIComponent(_reimportItemKey('changed', c));
       html += `<label class="contact-row" style="cursor:pointer; align-items:flex-start;">
         <input type="checkbox" class="reimport-check" data-kind="changed" data-key="${key}" checked style="margin-right:8px;margin-top:2px;">
@@ -8373,12 +8425,16 @@ function renderReimportPreview(diff) {
 
   if (diff.conflicts.length > 0) {
     let html = `<div class="section-divider">⚠️ 충돌 — 내보내기 이후 다른 곳에서 변경됨 (${diff.conflicts.length}건)</div>
-      <div style="font-size:12px;color:var(--text2);margin-bottom:6px;">체크하면 지금 라이브 값을 무시하고 재가져오기 파일 내용으로 덮어씁니다. 체크하지 않으면 그대로 두고 넘어갑니다.</div>`;
+      <div style="font-size:12px;color:var(--text2);margin-bottom:6px;">선택하면 현재 값을 아래에 표시한 파일의 값으로 변경합니다. 선택하지 않으면 현재 값을 유지합니다.</div>`;
     diff.conflicts.forEach(c => {
       let detail = escapeHtml(c.reason);
-      if (c.addrConflicts) detail = c.addrConflicts.map(a => escapeHtml(a.reason)).join('<br>');
+      if (c.addrConflicts) {
+        // 주소마다 같은 사유가 되풀이되므로 한 번만 표시하고, 선택하면 바뀌는 내용을 이어서 표시합니다.
+        const reasons = [...new Set(c.addrConflicts.map(a => a.reason))].map(escapeHtml), parts = _reimportChangeParts(c);
+        detail = reasons.concat(parts.length ? parts : ['변경되는 내용이 없습니다.']).join('<br>');
+      }
       const key = encodeURIComponent(_reimportItemKey('conflict', c));
-      html += `<label class="contact-row" style="cursor:pointer; align-items:flex-start; background:#FFFBEA;">
+      html += `<label class="contact-row" style="cursor:pointer; align-items:flex-start; background:rgba(255,179,71,0.12);">
         <input type="checkbox" class="reimport-check" data-kind="conflict" data-key="${key}" style="margin-right:8px;margin-top:2px;">
         <div><div style="font-weight:600;font-size:13px;">${escapeHtml(c.customerName)}</div>
         <div style="font-size:12px;color:var(--text2);">${detail}</div></div>
@@ -8463,10 +8519,16 @@ function _planReimport(picked, points) {
       if (point) intent[addr.id] = { geo: addr.address };
       touch(target.id, true);
     });
+    const logs = c.addedLogs.slice();
     if (c.addedAddresses.length) {
-      target.addresses = (target.addresses || []).concat(c.addedAddresses.map(newAddress));
+      const addresses = c.addedAddresses.map(newAddress);
+      c.addedAddresses.forEach((a, i) => { a.logs.forEach(l => logs.push({ addressId: addresses[i].id, ...l })); });
+      target.addresses = (target.addresses || []).concat(addresses);
       touch(target.id, false);
     }
+    // 기존 이력은 고치지 않고 새 이력만 더합니다.
+    if (logs.length) target.logs = (target.logs || []).concat(logs.map(l => ({ id: newId('log'), type: l.type, date: l.date, memo: l.memo, addressId: l.addressId })));
+    count.addedLog += logs.length;
   };
 
   picked.added.forEach(c => {
@@ -8495,24 +8557,21 @@ function _planReimport(picked, points) {
     count.merged++;
   });
 
-  picked.changed.forEach(c => {
-    const target = find(c.customerId);
+  // 수정 항목과 충돌 항목을 같은 방법으로 반영합니다.
+  const applyItem = (target, c) => {
     applyChanges(target, c);
     if (Object.keys(c.custChanges).length) count.modified++;
     count.modified += c.modifiedAddresses.length;
     count.addedAddr += c.addedAddresses.length;
-    // 기존 이력은 고치지 않고 새 이력만 더합니다.
-    const logs = (c.addedLogs || []).map(l => ({ id: newId('log'), type: l.type, date: l.date, memo: l.memo, addressId: l.addressId }));
-    if (logs.length) target.logs = (target.logs || []).concat(logs);
-    count.addedLog += logs.length;
-  });
+  };
+  picked.changed.forEach(c => applyItem(find(c.customerId), c));
 
-  // 충돌 - 체크한 것만 지금 값을 무시하고 파일 내용으로 바꿉니다.
+  // 충돌 - 체크한 것만 지금 값을 파일의 값으로 바꿉니다. 이미 삭제된 주소의 값은 반영하지 않고 알립니다.
   picked.conflicts.forEach(c => {
     const target = c.type === 'customer_missing_in_live' ? null : find(c.customerId);
     if (!target) { skipped.push(`'${c.customerName}' — 이미 다른 곳에서 삭제되어 덮어쓸 대상이 없음`); return; }
-    applyChanges(target, c);
-    count.modified++;
+    applyItem(target, c);
+    c.addrConflicts.forEach(a => { if (a.lostAddress) skipped.push(`'${c.customerName}' — 주소 '${a.lostAddress}': 이미 삭제되어 반영하지 않음`); });
   });
 
   // 주소 삭제 - 체크한 것만 실행합니다. 휴지통이 없어 되돌릴 수 없습니다.

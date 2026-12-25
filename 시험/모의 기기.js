@@ -56,9 +56,10 @@ class Clock {
 }
 
 class World {
-  // data 처음 자료(중첩 모양)
-  constructor(data, random) {
+  // data 처음 자료(중첩 모양) · server 이미 준비한 서버(넘기면 data 를 쓰지 않고 그 서버의 자료로 시작합니다)
+  constructor(data, random, server) {
     this.clock = new Clock(); this.random = random || Math.random; this.requests = []; this.late = []; this.seq = 0;
+    if (server) { this.server = server; return; }
     this.server = new Server(SERVER_CODE);
     this.server.call('createStorageTabs_');
     const t = SR.flatten(data);

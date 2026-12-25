@@ -42,6 +42,9 @@ function raw(server) {
 }
 const canon = data => { const k = a => a.map(so).sort((x, y) => x.id < y.id ? -1 : 1); return JSON.stringify([data.customers, data.trash].map(q => q.map(c => so(Object.assign({}, c, { addresses: k(c.addresses), logs: k(c.logs) }))).sort((x, y) => x.id < y.id ? -1 : 1)).concat([k(data.categories), k(data.manualFolders)])); };
 const screenOf = data => canon(SR.assemble(SR.flatten(data)));
+// 다시 열기 비교에만 씁니다. 분류를 삭제한 뒤 저장이 끝날 때까지는 고객사 자료에 이전 분류가 남아 있을 수 있고, 다시 열면 「미분류」로
+// 만들어질 수 있습니다. 화면에는 두 경우 모두 「미분류」로 표시되므로 같은 값으로 봅니다.
+const asShown = data => { const d = JSON.parse(JSON.stringify(data)); d.customers.forEach(c => { if (c.category && !d.categories.some(x => x.id === c.category)) c.category = 'cuc'; }); return d; };
 
 // 두 자료에서 처음 달라지는 곳
 function gap(a, b) { if (!a || !b) return '자료 없음 ' + !!a + ' ' + !!b; let i = 0; while (a[i] === b[i]) i++; return i + '\n  ' + a.slice(Math.max(0, i - 160), i + 160) + '\n  ' + b.slice(Math.max(0, i - 160), i + 160); }
@@ -166,14 +169,14 @@ class Run {
     const old = slot.win, D = slot.device; let before = null;
     if (old && !old.dead) {
       const s = old.state(), alone = !this.slots.some(x => x !== slot && x.device === D);
-      if (alone && s.loaded && s.recorded && !s.leftBehind && !s.stale && !s.edited && !s.sending && !s.loading && old.free && !D.full) { before = screenOf(old.data); D.releaseDelay = 0; } // 이전 창의 잠금이 늦게 풀리면 첫 화면에는 이어받을 것이 아직 없으므로, 바로 풀릴 때만 비교합니다.
+      if (alone && s.loaded && s.recorded && !s.leftBehind && !s.stale && !s.edited && !s.sending && !s.loading && old.free && !D.full) { before = screenOf(asShown(old.data)); D.releaseDelay = 0; } // 이전 창의 잠금이 늦게 풀리면 첫 화면에는 이어받을 것이 아직 없으므로, 바로 풀릴 때만 비교합니다.
       this.die(slot);
     }
     const w = this.open(slot);
     // 바꿈: 모형은 다시 만들 때 적용하지 못한 묶음을 셌습니다. 실제 구간은 안을 볼 수 없으므로, 닫기 직전의 화면과 다시 연 첫 화면이 같은지 봅니다.
     if (before !== null) {
       w.free = true; D.releaseDelay = 0; let first = null;
-      w.onShow = () => { if (first === null) first = screenOf(w.data); };
+      w.onShow = () => { if (first === null) first = screenOf(asShown(w.data)); };
       await this.W.run(0); w.onShow = null; t.다시열기비교++;
       if (!w.dead && first !== before) say('다시열기오류', this.seed, slot.name, gap(first, before));
     }

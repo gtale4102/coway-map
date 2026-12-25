@@ -65,9 +65,25 @@ const texts = (s, id) => s.$(id).children.map(r => r.children.map(c => c.textCon
 const skippedRows = s => s.open('skipped-items-popup') ? texts(s, 'skipped-items-list').map(r => r.join(' | ')).sort() : null;
 function excel(s, edit) { const r = copy(s.run('buildExportRows(customers, categories)')), book = { '기존 고객사': r.rowsOut, '신규 추가': [], '_메타': r.metaRows }; edit(book['기존 고객사'], book['신규 추가'], (c, a) => book['기존 고객사'].find(x => x._고객사ID === c && (!a || x._주소ID === a)), book); return book; }
 async function chooseExcel(W, s, book) { const el = s.$('reimport-file'); el.files = [{ text: book }]; el.fire('change'); await W.run(500); }
+const conflictRows = s => s.$('reimport-body').querySelectorAll('.contact-row').filter(r => r.querySelectorAll('.reimport-check').some(x => x.dataset.kind === 'conflict'));
+const pickConflicts = s => conflictRows(s).forEach(r => { r.querySelector('.reimport-check').checked = true; });
+const fileMemo = (rows, v) => rows.filter(r => r._고객사ID === 'c1').forEach(r => { r.메모 = v; });
+const addLog = (a, memo) => (d, i, c) => { c('c1').logs.push({ id: 'x1', type: 'visit', date: '2026-12-20', memo, addressId: a }); };
 const checkAll = s => s.doc.querySelectorAll('.reimport-check').forEach(x => { x.checked = true; });
 async function applyExcel(W, s, ms) { s.tap('applyReimportChanges()'); await W.run(ms === undefined ? 3000 : ms); }
 const newRow = more => Object.assign({ 고객사명: '', 소유자: '태일', 분류: '분류1', 메모: '', 주소구분: '', 주소: '', 상세주소: '', 담당자명: '', '담당자 전화번호': '', 컨택날짜: '', 컨택유형: '', 컨택메모: '' }, more);
+// 엑셀 「기존 고객사」 시트에서 주소 번호가 없는 행. c9 는 주소와 이력이 없는 고객사이고, 이 행을 쓰는 시험에서만 자료에 넣습니다.
+const withBare = () => { const d = sample(); d.customers.push(customer(9, { addresses: [], logs: [] })); return d; };
+const freshRow = (n, more) => newRow(Object.assign({ 고객사명: '더미' + n, 메모: '메모' + n, _고객사ID: 'c' + n, _주소ID: '', _체크섬: '' }, more));
+const BRANCH = { 주소구분: '분점', 주소: '더미로 새길', 상세주소: '2층', 담당자명: '새담당', '담당자 전화번호': '010-4444-4444' };
+const visited = memo => ({ 컨택날짜: '2026-12-24', 컨택유형: '방문', 컨택메모: memo });
+const addrValues = a => [a.label, a.address, a.detail, a.contactName, a.contactPhone];
+const itemRows = (s, kind) => s.$('reimport-body').querySelectorAll('.contact-row').filter(r => r.querySelectorAll('.reimport-check').some(x => x.dataset.kind === kind));
+const itemText = (s, kind) => itemRows(s, kind).map(r => r.textContent).join();
+const asList = (s, kind) => ({ textContent: itemText(s, kind), querySelectorAll: q => itemRows(s, kind).flatMap(r => r.querySelectorAll(q)) });
+// 미리보기의 「참고」 구역에 표시된 문구
+function notes(s) { const all = s.$('reimport-body').children, from = all.findIndex(x => x.textContent === '⚠️ 참고'), out = []; for (let i = from + 1; from >= 0 && i < all.length && !/section-divider|empty-state/.test(all[i].className) && !all[i].querySelectorAll('button').length; i++) out.push(all[i].textContent); return out; }
+const sizes = (W, id) => { const c = onServer(W, id); return [c.addresses.length, c.logs.length]; };
 // 새 화면
 const two = n => String(n).padStart(2, '0');
 const stamp = t => { const d = new Date(t); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -582,7 +598,7 @@ const tests = {
     const all = { halted: true, reload: true, recorded: false, login: true, blocked: '이전 중', oldData: true, asking: 2, failed: 3, waiting: 4, leftBehind: 1, otherAccount: 6 };
     const order = [['halted', false, '저장 중단'], ['reload', false, '새로고침 필요'], ['recorded', true, '기기에 기록하지 못함'], ['login', false, '로그인 필요'], ['blocked', null, '저장 형식 전환 중'], ['oldData', false, '이전 자료로 표시 중'], ['asking', 0, '확인 필요 2건'], ['failed', 0, '저장하지 못한 내용 3건']];
     const now = Object.assign({}, all);
-    order.forEach(([k, off, text], i) => { same('우선순위 ' + text, show(now), [text].concat(now.oldData && k !== 'oldData' ? ['이전 자료로 표시 중'] : [], ['저장 대기 5건']).join(' · ')); now[k] = off; });
+    order.forEach(([k, off, text], i) => { same('우선순위 ' + text, show(now), [text].concat(now.login && k !== 'login' ? ['로그인 필요'] : [], now.oldData && k !== 'oldData' ? ['이전 자료로 표시 중'] : [], ['저장 대기 5건']).join(' · ')); now[k] = off; });
     same('저장 대기', show(now), '저장 대기 5건'); now.waiting = 0; now.leftBehind = 0; same('다른 계정', show(now), '다른 계정의 저장 대기 6건'); now.otherAccount = 0; same('알릴 것 없음', show(now), '');
     s.run(`onQueueState(${js(Object.assign({}, zero, { reload: true }))})`); s.tap('tapSaveStatus()'); same('새로고침 필요를 누르면 새로 고침', s.reloads, 1);
     s.run(`onQueueState(${js(Object.assign({}, zero, { waiting: 1 }))})`); s.tap('tapSaveStatus()'); same('나머지는 누르면 아무 일도 없음', [s.reloads, s.open('auth-screen')], [1, false]); s.run('onQueueState(saveQueue.state())');
@@ -1096,6 +1112,152 @@ const tests = {
   },
   '25. 버전': async () => {
     const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v7.00');
+  },
+  '26. 고객사명이 자바스크립트의 정해진 이름과 같음': async () => {
+    const names = ['constructor', '일반1', '__proto__', 'constructor', 'toString', '일반2'], all = names.map((_, i) => 'c' + (i + 1));
+    const make = async () => { const d = sample(); d.manualFolders = []; d.trash = []; d.customers = names.map((name, i) => customer(i + 1, { name })); const x = await ready(d); x.s.run("openSheet('list-sheet')"); return x; };
+    const rows = s => s.doc.querySelectorAll('#list-body .list-item-row'), group = s => s.doc.querySelectorAll('#list-body [data-key]').filter(r => r.dataset.key === 'folder_constructor');
+    await part('목록', async () => { const { s } = await make(); same('목록 - 혼자인 이름은 처음 나온 순서로 표시', rows(s).map(r => r.dataset.cid), ['c2', 'c3', 'c5', 'c6']); same('목록 - 같은 이름은 한 묶음', group(s).map(r => /constructor\s*2개 주소/.test(r.textContent)), [true]);
+      same('목록 - 이름', ['일반1', '__proto__', 'toString', '일반2'].filter(n => !s.$('list-body').textContent.includes(n)), []); });
+    await part('묶음을 펼침', async () => { const { s } = await make(); group(s)[0].click(); same('묶음을 펼침 - 고객사 6건', rows(s).map(r => r.dataset.cid), ['c1', 'c4', 'c2', 'c3', 'c5', 'c6']); });
+    await part('선택 모드', async () => { const { s } = await make(); group(s)[0].click(); s.run('listSelectMode = true; renderListBody()'); const boxes = () => s.doc.querySelectorAll('#list-body .list-item-checkbox'); same('선택 모드 - 고객사 6건', boxes().map(b => b.dataset.id).sort(), all);
+      boxes().forEach(b => { b.click(); }); same('선택 모드 - 모두 선택', s.run('[...selectedListIds].sort()'), all); });
+    for (const id of all) await part('누름 ' + id, async () => { const { W, s } = await make(); group(s)[0].click(); rows(s).find(r => r.dataset.cid === id).click(); await W.run(1200); same('누르면 맞는 고객사가 열림 ' + id, [s.open('detail-sheet'), s.run('editingCustomerId'), s.$('detail-title').textContent], [true, id, names[all.indexOf(id)]]); });
+  },
+  '27. 엑셀 미리보기의 배경색': async () => {
+    const { W, s } = await ready(); await chooseExcel(W, s, excel(s, (rows, add, of) => { of('c2', 'a2')._체크섬 = '다름'; rows.filter(r => r._고객사ID === 'c2').forEach(r => { r.메모 = '엑셀'; }); add.push(newRow({ 고객사명: '더미5', 주소: '더미로 같은 이름' })); }));
+    const of = (sel, more) => s.$('reimport-body').querySelectorAll('.contact-row').filter(r => r.querySelectorAll(sel).some(more || (() => true))).map(r => r.style.background);
+    same('이름 중복 구역', of('.reimport-nc'), ['rgba(255,179,71,0.12)']); same('충돌 구역', of('.reimport-check', x => x.dataset.kind === 'conflict'), ['rgba(255,179,71,0.12)']);
+    check('화면 원문에 이전 색이 없음', !/#FFFBEA/i.test(html));
+  },
+  '28. 엑셀 충돌 항목 - 선택하면 표시한 값을 모두 저장': async () => {
+    const { W, s } = await ready(), book = excel(s, (rows, add, of) => { fileMemo(rows, '파일 메모'); Object.assign(of('c1', 'a1'), { 주소: '더미로 파일 길', 담당자명: '파일 담당', '담당자 전화번호': '010-3333-3333', 컨택날짜: '2026-12-24', 컨택유형: '방문', 컨택메모: '파일 이력' }); });
+    W.other(setMemo('c1', '상대 메모')); await comeBack(W, s, 3000); await chooseExcel(W, s, book); const b1 = js(onServer(W, 'c1').addresses[1]);
+    const rows = conflictRows(s), t = rows.map(r => r.textContent).join(); same('충돌 항목 하나와 기본 선택 해제', rows.map(r => r.querySelector('.reimport-check').checked), [false]);
+    [['메모', '메모: 상대 메모 → 파일 메모'], ['주소', '주소: 더미로 a1 → 더미로 파일 길'], ['담당자명', '담당자명: 담당a1 → 파일 담당'], ['연락처', '담당자 전화번호: 010-1111-1111 → 010-3333-3333'], ['이력', '(컨택이력 추가) 2026-12-24 방문: 파일 이력']].forEach(([k, v]) => has('미리보기 - ' + k, t, v));
+    same('같은 사유는 한 번만 표시', t.split('이미 변경된 것으로 보입니다').length - 1, 1); has('안내 문구', s.$('reimport-body').textContent, '선택하면 현재 값을 아래에 표시한 파일의 값으로 변경합니다. 선택하지 않으면 현재 값을 유지합니다.');
+    pickConflicts(s); await applyExcel(W, s);
+    const c1 = onServer(W, 'c1'), a1 = c1.addresses[0];
+    same('저장 - 고객사와 주소', [c1.memo, a1.id, a1.address, a1.contactName, a1.contactPhone], ['파일 메모', 'a1', '더미로 파일 길', '파일 담당', '010-3333-3333']);
+    same('좌표를 새로 구함', [a1.lat, a1.lng, c1.lat], [36, 128, 36]); same('다른 주소는 그대로', js(c1.addresses[1]), b1);
+    same('이력은 1건만 늘어남', [c1.logs.length, c1.logs.filter(l => l.memo === '파일 이력').map(l => [l.type, l.date, l.addressId])], [3, [['visit', '2026-12-24', 'a1']]]);
+    same('저장 요청 한 번과 문구', [applies(W).length, last(s)], [1, '가져오기 반영 완료']); has('건수', s.$('reimport-body').textContent, '컨택이력 1건 · 이름중복 병합 0건 · 주소추가 0건 · 수정 2건');
+  },
+  '28-1. 엑셀 충돌 항목 - 상대방이 이력을 추가함': async () => {
+    const { W, s } = await ready(), book = excel(s, rows => { fileMemo(rows, '파일 메모'); });
+    W.other(addLog('a1', '상대 이력')); W.other(setPhone('c1', '010-2222-2222')); await comeBack(W, s, 3000); await chooseExcel(W, s, book);
+    const t = conflictRows(s).map(r => r.textContent).join(); has('연락처가 바뀐다고 표시', t, '담당자 전화번호: 010-2222-2222 → 010-1111-1111'); check('이전 이력을 추가한다고 표시하지 않음', !t.includes('컨택이력 추가'), t);
+    pickConflicts(s); await applyExcel(W, s); const c1 = onServer(W, 'c1');
+    same('메모와 연락처를 저장', [c1.memo, c1.addresses[0].contactPhone], ['파일 메모', '010-1111-1111']); same('이전 이력이 추가되지 않음', c1.logs.map(l => l.memo).sort(), ['상대 이력', '이력l1', '이력m1']);
+  },
+  '28-2. 엑셀 충돌 항목 - 선택하지 않음': async () => {
+    const { W, s } = await ready(), book = excel(s, (rows, add, of) => { fileMemo(rows, '파일 메모'); Object.assign(of('c1', 'a1'), { 주소: '더미로 파일 길', 담당자명: '파일 담당', '담당자 전화번호': '010-3333-3333', 컨택날짜: '2026-12-24', 컨택유형: '방문', 컨택메모: '파일 이력' }); rows.filter(r => r._고객사ID === 'c3').forEach(r => { r.메모 = '파일 메모3'; }); });
+    W.other(setMemo('c1', '상대 메모')); await comeBack(W, s, 3000); const before = js(onServer(W, 'c1')); await chooseExcel(W, s, book); await applyExcel(W, s);
+    same('충돌한 고객사는 바뀌지 않음', js(onServer(W, 'c1')), before); same('다른 고객사는 저장', [onServer(W, 'c3').memo, last(s)], ['파일 메모3', '가져오기 반영 완료']);
+  },
+  '28-3. 엑셀 충돌 항목 - 상대방이 주소를 삭제함': async () => {
+    for (const [name, address] of [['주소 그대로', '더미로 a1'], ['주소에도 태그', '주소' + ODD]]) await part(name, async () => {
+      const { W, s } = await ready(), book = excel(s, (rows, add, of) => { fileMemo(rows, '메모' + ODD); Object.assign(of('c1', 'a1'), { 주소: address, 담당자명: '파일 담당' }); Object.assign(of('c1', 'b1'), { 컨택날짜: '2026-12-24', 컨택유형: '전화', 컨택메모: '이력' + ODD }); });
+      W.other(dropAddr('c1', 'a1')); await comeBack(W, s, 3000); await chooseExcel(W, s, book);
+      shown(s, name + ' - 미리보기', { textContent: conflictRows(s).map(r => r.textContent).join(), querySelectorAll: q => conflictRows(s).flatMap(r => r.querySelectorAll(q)) }, '.reimport-check', 1, { 삭제된주소: `파일의 주소 '${address}' — 내보내기 이후 다른 곳에서 이미 삭제되었거나 ID가 훼손되어 반영하지 않습니다.`, 메모: `메모: 메모1 → 메모${ODD}`, 이력: `(컨택이력 추가) 2026-12-24 전화: 이력${ODD}` });
+      pickConflicts(s); await applyExcel(W, s); const c1 = onServer(W, 'c1');
+      same(name + ' - 삭제된 주소가 다시 나타나지 않음', ids(c1.addresses), ['b1']); same(name + ' - 메모와 이력을 저장', [c1.memo, c1.logs.filter(l => l.addressId === 'b1').map(l => l.memo).sort()], ['메모' + ODD, ['이력m1', '이력' + ODD].sort()]);
+      shown(s, name + ' - 결과', s.$('reimport-body'), '.submit-btn', 1, { 제외: '반영에서 제외됨', 주소: `'더미1' — 주소 '${address}': 이미 삭제되어 반영하지 않음` });
+    });
+  },
+  '28-4. 엑셀 충돌 항목 - 상대방이 같은 값으로 수정함': async () => {
+    const { W, s } = await ready(), book = excel(s, rows => { fileMemo(rows, '같은 메모'); });
+    W.other(setMemo('c1', '같은 메모')); await comeBack(W, s, 3000); await chooseExcel(W, s, book); const rows = conflictRows(s);
+    same('충돌 항목이 표시됨', rows.length, 1); has('변경되는 내용이 없다고 표시', rows.map(r => r.textContent).join(), '변경되는 내용이 없습니다.');
+    const before = js(W.load()), n = W.version(); pickConflicts(s); await applyExcel(W, s);
+    same('저장 요청이 없음', [applies(W).length, W.version(), js(W.load()) === before], [0, n, true]); has('수정 건수가 0', s.$('reimport-body').textContent, '· 수정 0건 ·'); has('컨택이력 건수가 0', s.$('reimport-body').textContent, '컨택이력 0건');
+    check('저장했다고 표시하지 않음', !s.toasts.includes('가져오기 반영 완료'), s.toasts);
+  },
+  '28-5. 엑셀 충돌 항목 - 화면 자료보다 나중에 만든 파일': async () => {
+    const { W, s } = await ready(); W.other(addLog('a1', '나중 이력')); const other = screen(W.device()); await W.run(3000);
+    const book = excel(other, () => {}), old = s.customer('c1').logs.length; same('파일에만 이력이 있음', [book['기존 고객사'].find(r => r._주소ID === 'a1').컨택메모, old], ['나중 이력', 2]);
+    await chooseExcel(W, s, book); const t = conflictRows(s).map(r => r.textContent).join(); same('화면 자료는 그대로', s.customer('c1').logs.length, old); has('변경되는 내용이 없다고 표시', t, '변경되는 내용이 없습니다.'); check('이력을 추가한다고 표시하지 않음', !t.includes('컨택이력 추가'), t);
+    pickConflicts(s); await applyExcel(W, s); same('이력이 추가되지 않음', onServer(W, 'c1').logs.filter(l => l.memo === '나중 이력').length, 1);
+    s.run('closeAllSheets()'); await comeBack(W, s, 3000); same('새 자료를 조회한 화면에도 1건', s.customer('c1').logs.filter(l => l.memo === '나중 이력').length, 1);
+  },
+  '28-6. 엑셀 신규 주소 - 주소와 이력을 함께 적음': async () => {
+    const { W, s } = await ready(), before = onServer(W, 'c1'); await chooseExcel(W, s, excel(s, rows => { rows.push(freshRow(1, Object.assign({}, BRANCH, visited('새 이력')))); }));
+    const t = itemText(s, 'changed'); same('수정 항목 하나와 기본 선택', itemRows(s, 'changed').map(r => r.querySelector('.reimport-check').checked), [true]); has('미리보기 - 신규 주소', t, '(신규 주소) 분점: 더미로 새길'); has('미리보기 - 이력', t, '(컨택이력 추가) 2026-12-24 방문: 새 이력');
+    await applyExcel(W, s); const c1 = onServer(W, 'c1'), a = c1.addresses[2] || {};
+    same('신규 주소를 저장', [c1.addresses.length, addrValues(a), a.lat, a.lng], [3, Object.values(BRANCH), 36, 128]); same('이력을 새 주소의 번호로 저장', c1.logs.slice(2).map(l => [l.type, l.date, l.memo, l.addressId === a.id, /^log/.test(l.id)]), [['visit', '2026-12-24', '새 이력', true, true]]);
+    same('기존 주소와 이력은 그대로', js([c1.addresses.slice(0, 2), c1.logs.slice(0, 2)]), js([before.addresses, before.logs])); same('저장 요청 한 번과 문구', [applies(W).length, last(s)], [1, '가져오기 반영 완료']); has('건수', s.$('reimport-body').textContent, '컨택이력 1건 · 이름중복 병합 0건 · 주소추가 1건 · 수정 0건');
+  },
+  '28-7. 엑셀 신규 주소 - 주소가 없는 고객사와 글자 그대로 표시': async () => {
+    const { W, s } = await ready(withBare()); await chooseExcel(W, s, excel(s, (rows, add, of) => { Object.assign(of('c9'), BRANCH, visited('이력' + ODD), { 메모: '메모' + ODD }); }));
+    same('기본 선택', itemRows(s, 'changed').map(r => r.querySelector('.reimport-check').checked), [true]);
+    shown(s, '미리보기', asList(s, 'changed'), '.reimport-check', 1, { 메모: `메모: 메모9 → 메모${ODD}`, 주소: '(신규 주소) 분점: 더미로 새길', 이력: `(컨택이력 추가) 2026-12-24 방문: 이력${ODD}` });
+    await applyExcel(W, s); const c9 = onServer(W, 'c9'), a = c9.addresses[0] || {};
+    same('메모와 신규 주소를 저장', [c9.memo, c9.addresses.map(addrValues), a.lat, a.lng, c9.lat], ['메모' + ODD, [Object.values(BRANCH)], 36, 128, 36]); same('이력을 새 주소의 번호로 저장', c9.logs.map(l => [l.type, l.date, l.memo, l.addressId === a.id]), [['visit', '2026-12-24', '이력' + ODD, true]]);
+    same('저장 요청 한 번과 문구', [applies(W).length, last(s)], [1, '가져오기 반영 완료']); has('건수', s.$('reimport-body').textContent, '컨택이력 1건 · 이름중복 병합 0건 · 주소추가 1건 · 수정 1건');
+  },
+  '28-8. 엑셀 신규 주소 - 주소가 없는 고객사의 이력만 적음': async () => {
+    const { W, s } = await ready(withBare()), book = excel(s, (rows, add, of) => { Object.assign(of('c9'), visited('공용 이력')); });
+    await chooseExcel(W, s, copy(book)); has('미리보기 - 이력', itemText(s, 'changed'), '(컨택이력 추가) 2026-12-24 방문: 공용 이력'); check('신규 주소로 표시하지 않음', !itemText(s, 'changed').includes('신규 주소'), itemText(s, 'changed'));
+    await applyExcel(W, s); const c9 = onServer(W, 'c9'); same('공용 이력으로 저장', [c9.addresses.length, c9.logs.map(l => [l.type, l.date, l.memo, l.addressId || null])], [0, [['visit', '2026-12-24', '공용 이력', null]]]); has('건수', s.$('reimport-body').textContent, '컨택이력 1건');
+    await chooseExcel(W, s, copy(book)); has('다시 가져오기 - 변경할 내용이 없음', s.$('reimport-body').textContent, '변경할 내용이 없습니다'); await applyExcel(W, s); same('다시 가져와도 1건', [sizes(W, 'c9'), applies(W).length], [[0, 1], 1]);
+  },
+  '28-9. 엑셀 신규 주소 - 컨택유형이 명확하지 않음': async () => {
+    const { W, s } = await ready(); await chooseExcel(W, s, excel(s, rows => { rows.push(freshRow(1, Object.assign({}, BRANCH, visited('새 이력'), { 컨택유형: '방문예정' }))); }));
+    same('「참고」 구역의 안내', notes(s), ["'더미1' 고객사의 컨택날짜(2026-12-24) 행은 컨택유형이 방문/전화/메시지 중 하나로 명확하지 않아 컨택이력을 추가하지 않았습니다."]); check('이력을 추가한다고 표시하지 않음', !itemText(s, 'changed').includes('컨택이력 추가'), itemText(s, 'changed'));
+    await applyExcel(W, s); same('주소만 저장', [sizes(W, 'c1'), addrValues(onServer(W, 'c1').addresses[2] || {})], [[3, 2], Object.values(BRANCH)]);
+  },
+  '28-10. 엑셀 신규 주소 - 주소 없이 담당자 정보만 적음': async () => {
+    const { W, s } = await ready(withBare()), before = js(W.load()); await chooseExcel(W, s, excel(s, (rows, add, of) => { Object.assign(of('c9'), { 담당자명: '새담당', '담당자 전화번호': '010-4444-4444' }); }));
+    same('「참고」 구역의 안내', notes(s), ["'더미9' 고객사는 주소가 입력되지 않은 행의 주소구분 · 상세주소 · 담당자 정보를 추가하지 않았습니다. 주소를 함께 입력하십시오."]);
+    checkAll(s); await applyExcel(W, s); same('저장되지 않음', [applies(W).length, js(W.load()) === before], [0, true]);
+  },
+  '28-11. 엑셀 신규 주소 - 상대방이 메모를 수정함': async () => {
+    for (const select of [false, true]) { const name = select ? '선택함' : '선택하지 않음'; await part(name, async () => {
+      const { W, s } = await ready(withBare()), book = excel(s, (rows, add, of) => { Object.assign(of('c9'), BRANCH, visited('새 이력')); rows.filter(r => r._고객사ID === 'c3').forEach(r => { r.메모 = '파일 메모3'; }); });
+      W.other(setMemo('c9', '상대 메모')); await comeBack(W, s, 3000); const before = js(onServer(W, 'c9')); await chooseExcel(W, s, book); const t = conflictRows(s).map(r => r.textContent).join();
+      same(name + ' - 충돌 항목 하나와 기본 선택 해제', conflictRows(s).map(r => r.querySelector('.reimport-check').checked), [false]); [['메모', '메모: 상대 메모 → 메모9'], ['주소', '(신규 주소) 분점: 더미로 새길'], ['이력', '(컨택이력 추가) 2026-12-24 방문: 새 이력']].forEach(([k, v]) => has(name + ' - 미리보기 - ' + k, t, v));
+      if (select) pickConflicts(s); await applyExcel(W, s); const c9 = onServer(W, 'c9'); same(name + ' - 다른 고객사는 저장', [onServer(W, 'c3').memo, last(s)], ['파일 메모3', '가져오기 반영 완료']);
+      if (!select) same(name + ' - 서버의 값이 바뀌지 않음', js(c9), before);
+      else same(name + ' - 표시한 값을 모두 저장', [c9.memo, c9.addresses.map(addrValues), c9.logs.map(l => [l.type, l.date, l.memo, l.addressId === (c9.addresses[0] || {}).id])], ['메모9', [Object.values(BRANCH)], [['visit', '2026-12-24', '새 이력', true]]]);
+    }); }
+  },
+  '28-12. 엑셀 신규 주소 - 저장한 파일을 다시 가져옴': async () => {
+    const files = [['주소가 있는 고객사', 'c1', [3, 3], (rows) => { rows.push(freshRow(1, Object.assign({}, BRANCH, visited('새 이력')))); }], ['주소가 없는 고객사', 'c9', [1, 1], (rows, add, of) => { Object.assign(of('c9'), BRANCH, visited('이력' + ODD), { 메모: '메모' + ODD }); }]];
+    for (const [name, id, want, edit] of files) await part(name, async () => {
+      const { W, s } = await ready(withBare()), book = excel(s, edit); await chooseExcel(W, s, copy(book)); await applyExcel(W, s); same(name + ' - 처음 저장', sizes(W, id), want); const before = js(W.load());
+      const other = screen(W.device()); await W.run(3000);
+      for (const [where, x] of [['같은 화면', s], ['다른 기기', other]]) {
+        await chooseExcel(W, x, copy(book)); const t = x.$('reimport-body').textContent, label = name + ' - ' + where; check(label + ' - 신규 주소와 이력을 표시하지 않음', !t.includes('(신규 주소)') && !t.includes('컨택이력 추가'), t);
+        check(label + ' - 바뀌는 내용이 없다고 표시', t.includes('변경할 내용이 없습니다') || (conflictRows(x).length === 1 && t.includes('변경되는 내용이 없습니다.')), t); same(label + ' - 수정 항목이 없음', itemRows(x, 'changed').length, 0);
+        checkAll(x); await applyExcel(W, x); same(label + ' - 주소와 이력이 늘지 않음', [sizes(W, id), js(W.load()) === before], [want, true]);
+      }
+    });
+  },
+  '28-13. 엑셀 신규 주소 - 날짜 없이 이력을 적음': async () => {
+    const { W, s } = await ready(withBare()), before = js(W.load()); await chooseExcel(W, s, excel(s, (rows, add, of) => { Object.assign(of('c9'), visited('날짜 없음'), { 컨택날짜: '' }); }));
+    same('「참고」 구역의 안내', notes(s), ["'더미9' 고객사는 컨택날짜가 입력되지 않은 행의 컨택이력을 추가하지 않았습니다. 날짜를 함께 입력하십시오."]);
+    checkAll(s); await applyExcel(W, s); same('저장되지 않음', [applies(W).length, js(W.load()) === before], [0, true]);
+  },
+  '28-14. 엑셀 신규 주소 - 같은 주소를 두 행에 적음': async () => {
+    const files = [['주소가 있는 고객사', 'c1', 2, 2, rows => { rows.push(freshRow(1, Object.assign({}, BRANCH, visited('이력 가'))), freshRow(1, Object.assign({}, BRANCH, visited('이력 나'), { 컨택유형: '전화' }))); }], ['주소가 없는 고객사', 'c9', 0, 0, (rows, add, of) => { Object.assign(of('c9'), BRANCH, visited('이력 가')); rows.push(freshRow(9, Object.assign({}, BRANCH, visited('이력 나'), { 컨택유형: '전화' }))); }]];
+    for (const [name, id, addrs, logs, edit] of files) await part(name, async () => {
+      const { W, s } = await ready(withBare()), book = excel(s, edit); await chooseExcel(W, s, copy(book)); same(name + ' - 신규 주소를 한 번만 표시', itemText(s, 'changed').split('(신규 주소)').length - 1, 1); await applyExcel(W, s); const c = onServer(W, id), fresh = c.addresses.slice(addrs);
+      same(name + ' - 주소 1개', fresh.map(addrValues), [Object.values(BRANCH)]); same(name + ' - 이력 2건', c.logs.slice(logs).map(l => [l.type, l.memo, l.addressId === (fresh[0] || {}).id]), [['visit', '이력 가', true], ['call', '이력 나', true]]);
+      await chooseExcel(W, s, copy(book)); has(name + ' - 다시 가져오기 - 변경할 내용이 없음', s.$('reimport-body').textContent, '변경할 내용이 없습니다'); checkAll(s); await applyExcel(W, s); same(name + ' - 다시 가져와도 늘지 않음', sizes(W, id), [addrs + 1, logs + 2]);
+    });
+  },
+  '28-15. 엑셀 - 같은 이력을 여러 행에 적음': async () => {
+    const d = sample(); d.customers.push(customer(7, { addresses: [], logs: [] })); const { W, s } = await ready(d), L = { 컨택날짜: '2026-12-24', 컨택유형: '방문', 컨택메모: '같은 이력' };
+    await chooseExcel(W, s, excel(s, (rows, add, of) => { for (const r of [of('c1', 'a1'), of('c7')]) { Object.assign(r, L); rows.push(Object.assign({}, r)); } })); await applyExcel(W, s, 4000);
+    same('1건씩 저장', ['c1', 'c7'].map(c => onServer(W, c).logs.filter(l => l.memo === '같은 이력').length), [1, 1]); has('건수', s.$('reimport-body').textContent, '컨택이력 2건');
+  },
+  '29. 다른 표시가 앞에 있어도 로그인할 수 있음': async () => {
+    const full = k => k.startsWith(SQ.PREFIX);
+    await part('저장할 때', async () => { const { W, D, s } = await ready(); s.login = null; await W.run(3600 * 1000); D.full = full; await openEdit(W, s, 'c1'); s.set('f-memo', '공간 부족'); s.tap('submitForm()'); await W.run(1500);
+      same('로그인 화면이 열리고 함께 표시', [s.open('auth-screen'), s.status().includes('기기에 기록하지 못함'), s.status().includes('로그인 필요')], [true, true, true]);
+      s.signIn('user1@example.com'); await W.run(5000); same('로그인하면 저장', [onServer(W, 'c1').memo, s.open('auth-screen')], ['공간 부족', false]); });
+    await part('상태 표시를 누름', async () => { const { W, D, s } = await ready(); D.full = full; s.net = offline; await openEdit(W, s, 'c1'); s.set('f-memo', '먼저 저장'); s.tap('submitForm()'); await W.run(2000); s.run('closeAllSheets()'); s.login = null; await W.run(3700 * 1000); s.net = null; s.emit('online'); await W.run(3000);
+      same('누르기 전', [s.open('auth-screen'), s.status()], [false, '기기에 기록하지 못함 · 로그인 필요 · 저장 대기 1건']); s.run('tapSaveStatus()'); same('누르면 로그인 화면이 열림', s.open('auth-screen'), true); s.signIn('user1@example.com'); await W.run(90000); same('로그인하면 저장', onServer(W, 'c1').memo, '먼저 저장'); });
   }
 };
 

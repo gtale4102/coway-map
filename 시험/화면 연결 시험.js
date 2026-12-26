@@ -619,7 +619,7 @@ const tests = {
     const gone = ['mergeAndSaveToSheet', 'saveToSheet', 'fetchSheetData', 'fetchSheetDataRetry', 'appendLogViaServer', 'loadFromLocal', 'loadData', 'saveData', 'saveRouteHistory', 'saveTrash', 'saveCats', 'markDeleted', 'markManyDeleted', 'unmarkDeleted', 'markRouteHistDeleted', 'markFolderDeleted', 'markTrashPurged', 'loadDeletedIds', 'loadDeletedRouteHistIds', 'loadDeletedFolderIds', 'loadPurgedTrashIds', 'ensureAddressIds', 'migrateContactsToAddresses', 'DEFAULT_CATEGORIES', 'sleep', 'offlineSaveNotified', 'getFreshIdToken', 'authEmail'];
     same('없앤 이름', gone.filter(n => new RegExp('\\b' + n + '\\b').test(code)), []);
     same('이전 저장 요청', ['appendLog', "'save'", '"save"'].filter(t => code.includes(t)), []);
-    same('서버를 부르는 곳', [...code.matchAll(/(?:postSheet|callSheet)\(([^,)]*)/g)].map(m => m[1]), ["'ping'", 'action', 'action', 'action']);
+    same('서버를 부르는 곳', [...code.matchAll(/(?:postSheet|callSheet)\(([^,)]*)/g)].map(m => m[1]), ["'load'", "'ping'", 'action', 'action', 'action']);
     scripts.forEach((s, i) => { let e = null; try { new vm.Script(s); } catch (x) { e = x.message; } check('문법 ' + (i + 1), !e, e); });
     same('자료를 기기 저장소에 직접 쓰지 않음', OLD_KEYS.filter(k => new RegExp("setItem\\((?:'" + k + "')").test(code)).concat([...code.matchAll(/setItem\((\w+)/g)].map(m => m[1]).filter(n => ['STORAGE_KEY', 'CAT_KEY', 'ROUTE_HIST_KEY', 'TRASH_KEY', 'MANUAL_FOLDER_KEY'].includes(n))), []);
     // 화면에서 부르는 함수가 모두 있는지 봅니다.
@@ -1112,7 +1112,7 @@ const tests = {
     check('찾은 곳이 있음', found.length >= 4, found); same('순번과 정해진 색상뿐', [...new Set(found)].sort(), ['col', 'i']);
   },
   '25. 버전': async () => {
-    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v8.01');
+    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v8.10');
   },
   '26. 고객사명이 자바스크립트의 정해진 이름과 같음': async () => {
     const names = ['constructor', '일반1', '__proto__', 'constructor', 'toString', '일반2'], all = names.map((_, i) => 'c' + (i + 1));

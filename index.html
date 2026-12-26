@@ -13,6 +13,8 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
 <link rel="apple-touch-icon" href="icon-192.png">
+<!-- 홈 화면의 아이콘과 이름. 견적 앱과 같은 크기로 표시되도록 같은 방식(any maskable)으로 지정합니다 -->
+<link rel="manifest" href="manifest.json">
 <title>B2BC 지도</title>
 <script type="text/javascript" src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=1f8090d36c43b8db729e5495eb0a0d59&libraries=services&autoload=false"></script>
 <script src="https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js"></script>
@@ -421,6 +423,12 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
   .gate-btn { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px 22px; font-size: 14px; font-weight: 700; }
   .gate-user { padding: 16px 28px; border-color: var(--primary); font-size: 16px; }
   #google-signin-btn { color-scheme: light; }
+  /* 진행 안내와 로그인 단추는 같은 자리에 겹쳐 두고 하나만 표시합니다. 단추는 크기를 재야 하므로 visibility 로 숨깁니다 */
+  .auth-slot { display: grid; justify-items: center; align-items: center; margin-top: 8px; min-height: 44px; }
+  .auth-slot > * { grid-area: 1 / 1; }
+  #auth-wait { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text2); }
+  .auth-spin { width: 18px; height: 18px; border: 2px solid var(--border); border-top-color: var(--primary); border-radius: 50%; animation: auth-spin 0.9s linear infinite; }
+  @keyframes auth-spin { to { transform: rotate(360deg); } }
   #lock-screen {
     position: fixed; inset: 0;
     background: var(--bg);
@@ -803,7 +811,10 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
   <p style="font-size:14px; color:var(--text2); line-height:1.6; max-width:320px;">
     승인된 계정만 접근 가능합니다.
   </p>
-  <div id="google-signin-btn" style="margin-top:8px; min-height:44px; display:flex; justify-content:center;"></div>
+  <div class="auth-slot">
+    <div id="auth-wait" role="status"><span class="auth-spin" aria-hidden="true"></span><span id="auth-wait-text">로그인 확인 중입니다</span></div>
+    <div id="google-signin-btn" style="min-height:44px; display:flex; justify-content:center; visibility:hidden;"></div>
+  </div>
   <div id="auth-msg" style="font-size:13px; color:var(--danger); min-height:20px; max-width:320px; line-height:1.6;"></div>
   <div id="auth-actions" style="display:flex; flex-direction:column; gap:10px; align-items:center;">
     <button id="auth-switch-btn" onclick="switchGoogleAccount()"
@@ -1126,7 +1137,8 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
     <!-- v7.20 · 2026-12-26 · 중간 변화 · 경로가 표시된 동안의 지도 표시와 작은 창, 경로 주변 고객사 목록과 경유 추가 기능 추가(자료와 저장 방식은 그대로) -->
     <!-- v8.00 · 2026-12-26 · 큰 변화 · 모든 화면의 색 · 글꼴 · 아이콘과 지도 첫 화면 · 길찾기 · 고객사 상세의 배치를 변경하고 화면 테마(밝게 · 어둡게 · 기기 설정)를 추가(자료와 저장 방식은 그대로) -->
     <!-- v8.01 · 2026-12-27 · 작은 변화 · 「컨택 기록」 메뉴의 이름을 「컨택 등록」으로 변경(동작과 자료는 그대로) -->
-    <div class="sheet-title">설정 <span class="app-version">v8.01</span></div>
+    <!-- v8.10 · 2026-12-27 · 중간 변화 · 로그인 진행 안내 추가, 첫 조회와 지도 준비를 로그인 확인과 동시에 실행, 홈 화면 아이콘 변경 -->
+    <div class="sheet-title">설정 <span class="app-version">v8.10</span></div>
     <button class="sheet-close" onclick="closeAllSheets()" aria-label="닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
   </div>
   <div class="sheet-body">
@@ -3479,6 +3491,10 @@ function readApprovedEmail() {
   try { return String(JSON.parse(localStorage.getItem(AUTH_OK_KEY)).email || '').toLowerCase(); } catch (e) { return ''; }
 }
 
+function signedInRecently() {
+  try { return Math.abs(Date.now() - Date.parse(JSON.parse(localStorage.getItem(AUTH_OK_KEY)).at)) < 10 * 60000; } catch (e) { return false; }
+}
+
 function dropToken() { idToken = null; idTokenExp = 0; tokenEmail = ''; }
 
 function parseJwt(token) {
@@ -3505,6 +3521,21 @@ function setAuthMsg(msg) {
 function showAuthBtn(id, show) {
   const el = document.getElementById(id);
   if (el) el.style.display = show ? 'block' : 'none';
+}
+// 로그인 화면의 진행 안내와 로그인 단추 가운데 하나를 표시합니다. 자동 로그인은 켜져 있어도 구글의 조건에 따라 되지 않을
+// 수 있으므로, 정한 시간이 지나면 단추를 표시합니다. 단추가 표시된 뒤에 자동 로그인이 끝나도 그대로 통과합니다.
+const AUTO_LOGIN_WAIT_MS = 8000;
+let autoLoginTimer = null;
+function showAuthWait(text) {
+  clearTimeout(autoLoginTimer);
+  document.getElementById('auth-wait-text').textContent = text;
+  document.getElementById('auth-wait').style.display = 'flex';
+  document.getElementById('google-signin-btn').style.visibility = 'hidden';
+}
+function showLoginButton() {
+  clearTimeout(autoLoginTimer);
+  document.getElementById('auth-wait').style.display = 'none';
+  document.getElementById('google-signin-btn').style.visibility = 'visible';
 }
 function showAuthScreen() {
   document.getElementById('auth-screen').style.display = 'flex';
@@ -3572,6 +3603,7 @@ async function onGoogleCredential(response) {
   const token = response && response.credential;
   const payload = token ? parseJwt(token) : null;
   if (!token || !payload) {
+    showLoginButton();
     setAuthMsg('로그인 정보를 읽지 못했습니다. 다시 시도해 주세요.');
     showAuthBtn('auth-retry-btn', true);
     return;
@@ -3582,6 +3614,11 @@ async function onGoogleCredential(response) {
   setAuthMsg('');
   ['auth-retry-btn', 'auth-offline-btn', 'auth-switch-btn'].forEach(id => showAuthBtn(id, false));
 
+  showAuthWait('계정 확인 중입니다');
+
+  // 앱을 켤 때는 첫 조회도 함께 요청해 기다리는 시간을 줄입니다. 서버는 조회에서도 승인된 계정인지 확인하며, 받은 자료는
+  // 아래에서 승인된 뒤에만 사용합니다. 잠금 기능이 없는 브라우저는 다른 창의 사용 여부를 먼저 묻기 때문에 미리 요청하지 않습니다.
+  firstLoad = storageStarted || !navigator.locks ? null : { token, at: Date.now(), reply: postSheet('load', {}, token, FIRST_LOAD_LIMIT_MS) };
   const res = await postSheet('ping', {}, token, 15000);
 
   if (res && res.ok) {
@@ -3599,6 +3636,9 @@ async function onGoogleCredential(response) {
     saveQueue.connection(true);
     return;
   }
+
+  firstLoad = null;
+  showLoginButton();
 
   // 승인되지 않은 계정 - 토큰을 쓰지 않고 자동 로그인을 꺼서 같은 계정으로 반복 시도되는 것을 막는다.
   if (res && res.error === 'unauthorized' && res.reason === 'allowlist-unavailable') {
@@ -3619,6 +3659,7 @@ async function onGoogleCredential(response) {
 
 function switchGoogleAccount() {
   try { google.accounts.id.disableAutoSelect(); } catch (e) {}
+  showLoginButton();
   setAuthMsg('');
   showAuthBtn('auth-switch-btn', false);
   try { google.accounts.id.prompt(); } catch (e) {}
@@ -3637,14 +3678,17 @@ function continueOffline() {
 }
 
 async function startGoogleAuth() {
+  showAuthWait('로그인 확인 중입니다');
   if (GOOGLE_CLIENT_ID.indexOf('REPLACE_WITH') === 0) {
     // 설정이 빠진 상태에서 화면이 아무 선택지 없이 멈추지 않도록 오프라인 통로는 열어 준다.
+    showLoginButton();
     setAuthMsg('설정 오류: 구글 클라이언트 ID가 아직 입력되지 않았습니다.');
     offerOfflineIfPossible();
     return;
   }
   const ready = await waitForGis(8000);
   if (!ready) {
+    showLoginButton();
     setAuthMsg('구글 로그인 서버에 연결하지 못했습니다. 네트워크를 확인해 주세요.');
     showAuthBtn('auth-retry-btn', true);
     offerOfflineIfPossible();
@@ -3656,6 +3700,10 @@ async function startGoogleAuth() {
   }
   initGis();
   renderGoogleButton();
+  // 자동으로 로그인되지 않는 때에는 단추를 바로 표시합니다. 이 기기에서 승인된 적이 없는 때 · 앱 내 브라우저 · 로그인한 지
+  // 10분이 지나지 않은 때(구글이 자동 로그인을 10분에 한 번으로 제한함)입니다.
+  if (!approvedEmail || isInAppBrowser() || signedInRecently()) showLoginButton();
+  else autoLoginTimer = setTimeout(showLoginButton, AUTO_LOGIN_WAIT_MS);
   try { google.accounts.id.prompt(); } catch (e) {}
 }
 
@@ -3702,6 +3750,18 @@ async function postSheet(action, fields, token, timeoutMs) {
   }
 }
 
+// 앱을 켤 때 계정 확인과 함께 요청한 첫 조회입니다. 저장 대기 기능의 첫 요청이 조회이고, 같은 토큰으로 방금 요청한 것일
+// 때만 한 번 사용합니다. 저장이 먼저 나가면 그 저장이 빠진 자료일 수 있으므로 버립니다.
+const FIRST_LOAD_LIMIT_MS = 12000; // 조회 요청의 제한 시간(StorageQueue 의 loadLimit 과 같은 값)
+const FIRST_LOAD_KEEP_MS = 10000;
+let firstLoad = null;
+let storageStarted = false;
+function takeFirstLoad(action, token) {
+  const f = firstLoad;
+  firstLoad = null;
+  return f && action === 'load' && f.token === token && Math.abs(Date.now() - f.at) < FIRST_LOAD_KEEP_MS ? f.reply : null;
+}
+
 // 저장 대기 기능이 쓰는 통신 함수입니다. 누가 불렀든 로그인 화면을 띄우거나 로그인을 기다리지 않습니다. 기다리는 동안
 // 계정이 바뀌면 앞 계정의 변경이 새 계정으로 나갈 수 있고, 뒤의 저장도 함께 멈추기 때문입니다.
 async function callSheet(action, fields, timeoutMs) {
@@ -3710,7 +3770,7 @@ async function callSheet(action, fields, timeoutMs) {
     return { ok: false, error: 'no-token' };
   }
   const token = idToken;
-  const res = await postSheet(action, fields, token, timeoutMs);
+  const res = await (takeFirstLoad(action, token) || postSheet(action, fields, token, timeoutMs));
   // 만료된 토큰은 검증 단계에서 'bad-token' 으로 걸리는 경우가 많아 두 가지를 함께 봅니다.
   if (res && res.error === 'unauthorized' && (res.reason === 'expired' || res.reason === 'bad-token')) {
     if (idToken === token) dropToken();
@@ -3807,6 +3867,7 @@ function waitForState(test) {
 // 앱을 시작할 때 한 번 부릅니다. 첫 조회가 끝나거나 실패할 때까지 기다립니다(최대 13초).
 const FIRST_LOAD_WAIT_MS = 13000;
 async function startStorage() {
+  storageStarted = true;
   saveQueue.moveOldData();
   ensureUncategorized();
   saveQueue.failedList().forEach(r => knownFailed.add(r.id));
@@ -10144,6 +10205,9 @@ window.addEventListener("load", async () => {
   checkUser();
   checkLock();
   checkInAppBrowserWarning();
+
+  // 지도에 필요한 파일은 로그인하는 동안 미리 받습니다. 실패하면 아래에서 지도를 만들 때 안내합니다.
+  try { kakao.maps.load(() => {}); } catch (e) { /* 아래에서 안내합니다 */ }
 
   // 데이터를 불러오기 전에 반드시 구글 로그인을 통과해야 한다(승인된 계정만 고객사 정보 접근).
   await ensureSignedIn();

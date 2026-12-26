@@ -1,5 +1,5 @@
 /**
- * 화면 디자인 시험 - 화면 테마 · 더보기 · 길찾기의 장소 선택과 접힘 · 고객사 상세의 단추를 화면(index.html)의
+ * 화면 디자인 시험 - 화면 테마 · 더보기 · 길찾기의 장소 선택과 접힘 · 고객사 상세의 단추 · 로그인 화면의 안내와 첫 조회 · 홈 화면 아이콘 설정을 화면(index.html)의
  * 스크립트 전체를 실행해 확인합니다. 모양(색 · 배치)은 실제 브라우저에서 봅니다.
  *
  *   node "시험/화면 디자인 시험.js"        전체
@@ -118,8 +118,40 @@ const tests = {
     const asked = s.naviCalls.length; find(false); s.run('removeRouteHistory(routeHistory[0].id)'); s.tap('calcRoute()'); await W.run(100);
     same('찾지 못하면 계산하지 않고 알림', [state(s).slice(1), s.naviCalls.length - asked, last(), stops(s)], [['경로 없음', '펼침'], 0, '현재 위치를 확인하지 못했습니다. 출발지를 선택해 주세요', ['경유상사', '목적상사']]); same('최근 경로에 저장하지 않음', s.run('routeHistory.length'), 0);
     s.run("selectOriginCustomer(37.5, 127, '출발상사')"); s.tap('calcRoute()'); await W.run(100); same('출발지를 고르면 계산함', state(s), ['열림', '경로 있음', '접힘']);
+  },
+  '12. 로그인 화면의 안내와 단추': async () => {
+    const OK = 'coway_auth_ok_v1', view = s => [s.$('auth-wait').style.display === 'none' ? '' : s.$('auth-wait-text').textContent, s.$('google-signin-btn').style.visibility === 'visible' ? '단추' : '', s.open('auth-screen') ? '로그인 화면' : ''];
+    const gate = async (minutes, options) => {
+      const W = new World(data()), D = W.device(); D.map.set('coway_user_v2', '태일');
+      if (minutes !== null) D.map.set(OK, js({ email: 'user1@example.com', at: new Date(W.clock.now() - minutes * 60000).toISOString() }));
+      const s = new Screen(D, Object.assign({ login: null }, options)); screens.push(s); s.start(); await W.run(500); return { W, s };
+    };
+    const WAIT = ['로그인 확인 중입니다', '', '로그인 화면'], BUTTON = ['', '단추', '로그인 화면'];
+    { const { W, s } = await gate(60); same('자동 로그인을 기다리는 동안', view(s), WAIT); await W.run(7000); same('8초 전', view(s), WAIT); await W.run(1000); same('8초가 지나면 단추', view(s), BUTTON);
+      s.signIn('user1@example.com'); await W.run(5000); same('단추가 표시된 뒤에도 로그인됨', [s.open('auth-screen'), s.run('customers.length')], [false, 5]); }
+    { const { s } = await gate(null); same('처음 쓰는 기기', view(s), BUTTON); }
+    { const { s } = await gate(3); same('로그인한 지 10분이 지나지 않음', view(s), BUTTON); }
+    { const { W, s } = await gate(60, { pingNet: { before: 2000 } }); s.signIn('user1@example.com'); await W.run(1000); same('계정 확인', view(s), ['계정 확인 중입니다', '', '로그인 화면']); await W.run(4000); same('통과', s.open('auth-screen'), false); await W.run(10000); same('지난 예약이 화면을 바꾸지 않음', s.open('auth-screen'), false); }
+    { const { W, s } = await gate(60, { pingNet: 'offline' }); s.signIn('user1@example.com'); await W.run(3000); same('확인하지 못하면 단추', [view(s), s.$('auth-retry-btn').style.display], [BUTTON, 'block']); s.tap('retryGoogleAuth()'); await W.run(100); same('다시 시도하면 안내', view(s), WAIT); }
+  },
+  '13. 계정 확인과 첫 조회를 함께 요청': async () => {
+    const begin = async options => { const W = new World(data()), D = W.device(); D.map.set('coway_user_v2', '태일'); const s = new Screen(D, Object.assign({ login: null }, options)); screens.push(s); s.start(); await W.run(500); return { W, s }; };
+    const asked = W => W.requests.map(r => r.action), both = { pingNet: { after: 3000 }, net: a => a === 'load' ? { after: 4000 } : null };
+    { const { W, s } = await begin(both); s.signIn('user1@example.com'); await W.run(2900); same('승인 전에는 자료를 넣지 않음', [asked(W).sort(), s.open('auth-screen'), s.run('customers.length')], [['load', 'ping'], true, 0]);
+      await W.run(1300); same('4초 남짓에 자료까지 받음', [asked(W).length, s.open('auth-screen'), s.run('customers.length')], [2, false, 5]); }
+    { const { W, s } = await begin({ pingNet: { after: 5000 } }); s.signIn('user1@example.com'); await W.run(4000); same('조회가 먼저 끝나도 승인 전에는 넣지 않음', [s.open('auth-screen'), s.run('customers.length')], [true, 0]); await W.run(1500); same('승인되면 사용', [asked(W).length, s.run('customers.length')], [2, 5]); }
+    { const { W, s } = await begin({ pingNet: { after: 100, reply: { ok: false, error: 'unauthorized', reason: 'not-allowed' } } }); s.signIn('user1@example.com'); await W.run(6000); same('승인되지 않으면 버림', [s.open('auth-screen'), s.run('customers.length'), s.run('firstLoad')], [true, 0, null]); }
+    { const { W, s } = await begin({ pingNet: { after: 11000 } }); s.signIn('user1@example.com'); await W.run(15000); same('10초가 지난 자료는 버리고 다시 조회', [asked(W).filter(a => a === 'load').length, s.run('customers.length')], [2, 5]); }
+    { const { W, s } = await begin({ net: a => a === 'load' && !W0.done ? (W0.done = true, 'offline') : null }); s.signIn('user1@example.com'); await W.run(60000); same('첫 조회가 실패하면 다시 조회', s.run('customers.length'), 5); same('조회의 제한 시간이 저장 대기 기능과 같음', s.run('FIRST_LOAD_LIMIT_MS'), Number(/loadLimit: (\d+)/.exec(require('fs').readFileSync(process.env.SCREEN_HTML || require('path').join(__dirname, '..', 'index.html'), 'utf8'))[1])); }
+  },
+  '14. 홈 화면 아이콘 설정': async () => {
+    const fs = require('fs'), path = require('path'), root = path.join(__dirname, '..'), m = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+    const size = f => { const b = fs.readFileSync(path.join(root, f)); return b.readUInt32BE(16) + 'x' + b.readUInt32BE(20); };
+    same('아이콘의 실제 크기', m.icons.map(i => size(i.src.slice(1))), m.icons.map(i => i.sizes)); same('이름에 업무 내용이 드러나지 않음', [m.name, m.short_name], ['B2BC 지도', 'B2BC 지도']);
+    const page = fs.readFileSync(process.env.SCREEN_HTML || path.join(root, 'index.html'), 'utf8'); check('화면에서 연결함', page.includes('<link rel="manifest" href="manifest.json">'));
   }
 };
+const W0 = {};
 
 (async () => {
   const picked = process.argv.slice(2), names = Object.keys(tests).filter(n => !picked.length || picked.includes(n.split('.')[0]));

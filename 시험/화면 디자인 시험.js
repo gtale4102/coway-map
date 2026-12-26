@@ -109,7 +109,7 @@ const tests = {
   '10. 고객사 상세의 단추': async () => {
     const { s } = await ready(), card = i => s.$('detail-body').querySelectorAll('.addr-card')[i].querySelectorAll('.action-btn').map(b => b.textContent.trim()); s.run("openDetail('c5')");
     same('번호가 있으면 전화와 길찾기, 없으면 길찾기만', [card(0), card(1), card(2)], [['전화', '길찾기'], ['길찾기'], ['길찾기']]); same('머리줄', [s.$('detail-title').textContent, s.$('detail-badge').textContent.trim()], ['지점상사', '분류1']);
-    same('주소가 여러 곳이면 분리', s.$('detail-body').querySelectorAll('.split-btn').length, 3); const all = s.$('detail-body').querySelectorAll('button').map(b => b.textContent.trim()); same('첫 단추와 맨 아래 단추', [all[0], all.slice(-4)], ['컨택 기록', ['수정', '지도에서 보기', '로드뷰', '고객사 삭제']]);
+    same('주소가 여러 곳이면 분리', s.$('detail-body').querySelectorAll('.split-btn').length, 3); const all = s.$('detail-body').querySelectorAll('button').map(b => b.textContent.trim()); same('첫 단추와 맨 아래 단추', [all[0], all.slice(-4)], ['컨택 등록', ['수정', '지도에서 보기', '로드뷰', '고객사 삭제']]);
     s.run("closeAllSheets(); openDetail('c1')"); same('주소가 한 곳이면 분리 없음', [s.$('detail-body').querySelectorAll('.split-btn').length, card(0)], [0, ['길찾기']]);
   },
   '11. 길찾기 - 현재 위치에서 출발': async () => {

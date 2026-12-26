@@ -967,7 +967,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
 
     <nav class="main-nav" aria-label="주요 메뉴">
       <button class="nav-btn" onclick="openSheet('list-sheet')"><svg class="icon" aria-hidden="true"><use href="#i-list"></use></svg>목록</button>
-      <button class="nav-btn" onclick="openSheet('daily-sheet')"><svg class="icon" aria-hidden="true"><use href="#i-log"></use></svg>컨택 기록</button>
+      <button class="nav-btn" onclick="openSheet('daily-sheet')"><svg class="icon" aria-hidden="true"><use href="#i-log"></use></svg>컨택 등록</button>
       <button class="nav-btn nav-add" onclick="openAddSheet()"><span class="nav-plus"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></span>고객사 등록</button>
       <button class="nav-btn nav-route" onclick="toggleRoutePanel()"><svg class="icon" aria-hidden="true"><use href="#i-route"></use></svg>길찾기</button>
       <div class="nav-more">
@@ -1062,7 +1062,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
 <!-- DAILY LOG SHEET -->
 <div class="bottom-sheet" id="daily-sheet">
   <div class="sheet-header">
-    <div class="sheet-title">컨택 기록</div>
+    <div class="sheet-title">컨택 등록</div>
     <button class="sheet-close" onclick="closeDailySheet()" aria-label="닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
   </div>
   <div class="sheet-body">
@@ -1098,7 +1098,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
       <label class="form-label">메모 (선택)</label>
       <textarea class="form-textarea" id="daily-memo" placeholder="간단한 내용을 남겨보세요"></textarea>
     </div>
-    <button class="submit-btn" onclick="submitDailyLog()">기록 저장</button>
+    <button class="submit-btn" onclick="submitDailyLog()">저장</button>
 
     <div class="section-divider" style="margin-top:20px;" id="today-logs-title">오늘 기록된 컨택</div>
     <div id="today-logs"></div>
@@ -1125,7 +1125,8 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
     <!-- v7.10 · 2026-12-26 · 중간 변화 · 지도 표시를 묶음 핀에서 점 · 연결선 · 상호명으로 변경(자료와 저장 방식은 그대로) -->
     <!-- v7.20 · 2026-12-26 · 중간 변화 · 경로가 표시된 동안의 지도 표시와 작은 창, 경로 주변 고객사 목록과 경유 추가 기능 추가(자료와 저장 방식은 그대로) -->
     <!-- v8.00 · 2026-12-26 · 큰 변화 · 모든 화면의 색 · 글꼴 · 아이콘과 지도 첫 화면 · 길찾기 · 고객사 상세의 배치를 변경하고 화면 테마(밝게 · 어둡게 · 기기 설정)를 추가(자료와 저장 방식은 그대로) -->
-    <div class="sheet-title">설정 <span class="app-version">v8.00</span></div>
+    <!-- v8.01 · 2026-12-27 · 작은 변화 · 「컨택 기록」 메뉴의 이름을 「컨택 등록」으로 변경(동작과 자료는 그대로) -->
+    <div class="sheet-title">설정 <span class="app-version">v8.01</span></div>
     <button class="sheet-close" onclick="closeAllSheets()" aria-label="닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
   </div>
   <div class="sheet-body">
@@ -5527,7 +5528,7 @@ function openDetail(id, origin, addressId, keepSelection) {
   document.getElementById('detail-title').textContent = c.name;
   document.getElementById('detail-badge').innerHTML = `<span class="legend-dot" style="background:${color}"></span>${escapeHtml(catName)}`;
   document.getElementById('detail-body').innerHTML = `
-    <button class="submit-btn" style="margin-top:0;" data-id="${escapeHtml(id)}" data-addr="${escapeHtml(filterAddrId)}" onclick="openQuickLog(this.dataset.id, this.dataset.addr || null)">컨택 기록</button>
+    <button class="submit-btn" style="margin-top:0;" data-id="${escapeHtml(id)}" data-addr="${escapeHtml(filterAddrId)}" onclick="openQuickLog(this.dataset.id, this.dataset.addr || null)">컨택 등록</button>
 
     <div class="contact-stat-grid">
       <div class="contact-stat">
@@ -7218,7 +7219,7 @@ function closeFormSheet() {
   // 신규 추가였으면 그냥 지도로
 }
 
-// 컨택 기록 닫기: 상세화면에서 왔으면 상세화면으로, 목록에서 왔으면 목록으로
+// 컨택 등록 닫기: 상세화면에서 왔으면 상세화면으로, 목록에서 왔으면 목록으로
 let dailySheetOrigin = null; // 'detail:<id>:<addrId>' | 'list' | null
 function closeDailySheet() {
   closeSheet('daily-sheet');

@@ -582,7 +582,7 @@ const tests = {
     { const W = new World(sample()), D = W.device(); OLD_KEYS.forEach((k, i) => D.map.set(k, i < 5 ? '[{"id":"옛"}]' : '["옛"]')); const s = screen(D); await W.run(3000);
       same('이전 화면의 자료를 보관 자리로', [OLD_KEYS.filter(k => D.map.has(k)).length, D.keys('old_').length > 0, s.data.customers.length, s.data.customers.some(c => c.id === '옛')], [0, true, 5, false]); }
     { const { W, D, s } = await ready(); s.die(); const n = screen(D, { net: offline }); await W.run(3000);
-      same('불러오기 실패 - 이전 자료로 표시 중', [n.status(), n.data.customers.length, n.pins.size > 0], ['이전 자료로 표시 중', 5, true]);
+      same('불러오기 실패 - 이전 자료로 표시 중', [n.status(), n.data.customers.length, n.dots().length > 0], ['이전 자료로 표시 중', 5, true]);
       n.net = null; n.emit('online'); await W.run(3000); same('성공하면 정상', n.status(), ''); }
     { const { W, D, s } = await ready(); s.die(); const n = screen(D, { pingNet: 'offline', net: offline }); await W.run(3000);
       same('오프라인으로 계속을 쓸 수 있음', n.$('auth-offline-btn').style.display, 'block'); n.tap('continueOffline()'); await W.run(3000);
@@ -847,7 +847,7 @@ const tests = {
       no.click(); await W.run(20000); same('아니요', after(W, s), ['닫힌 창', 0, '상대 메모', false]); }
     { const { W, s } = await make(); buttons(s.$(P), '예')[0].click(); await W.run(20000); same('예', after(W, s), ['메모1', 1, '상대 메모', false]); has('건수가 남음', s.status(), '저장 대기 1건'); check('안내', s.toasts.some(t => t.includes('다른 창을 닫은 뒤 앱을 다시 실행하면')), s.toasts); }
     { const { W, s } = await make(); same('뒤로가기로 닫힘', [s.back(), s.open(P)], [true, false]); await W.run(20000); same('뒤로가기는 예와 같음', after(W, s), ['메모1', 1, '상대 메모', false]); }
-    { const { W, s } = await make(); await W.run(20000); same('답하기 전', [s.open(P), loads(W, s), s.run('!!map')], [true, 0, true]); s.tap('answerOtherWindow(false)'); await W.run(5000); same('20초 뒤에 답함', after(W, s), ['닫힌 창', 0, '상대 메모', false]); check('조회됨', loads(W, s) > 0 && s.pins.size > 0); }
+    { const { W, s } = await make(); await W.run(20000); same('답하기 전', [s.open(P), loads(W, s), s.run('!!map')], [true, 0, true]); s.tap('answerOtherWindow(false)'); await W.run(5000); same('20초 뒤에 답함', after(W, s), ['닫힌 창', 0, '상대 메모', false]); check('조회됨', loads(W, s) > 0 && s.dots().length > 0); }
     { const { W, s } = await make(true); same('PIN 잠금', [s.open('lock-screen'), s.open(P)], [true, true]); s.back(); s.back(); await W.run(1000); same('잠금 화면의 뒤로가기로 답하지 않음', [s.open(P), s.open('lock-screen'), loads(W, s)], [true, true, 0]);
       '123456'.split('').concat('ok').forEach(k => s.tap(`pinInput('${k}')`)); same('잠금을 풀면 보임', [s.open('lock-screen'), s.open(P)], [false, true]); s.tap('answerOtherWindow(false)'); await W.run(5000); same('잠금을 푼 뒤 답함', after(W, s), ['닫힌 창', 0, '상대 메모', false]); }
     const { s } = await make(), z = name => Number(s.$(name).style.zIndex || new RegExp('#' + name + ' \\{[^}]*?z-index:\\s*(\\d+)').exec(html)[1]);
@@ -1028,8 +1028,8 @@ const tests = {
       const d = sample(); d.customers = [customer(1, { logs: [log('l1', { color: 'red"><b>x</b>', customerName: '다른 이름', customerId: 'c99' })] })]; const { s } = await ready(d); same('이력에 같은 이름의 항목이 있음 - 저장됨', s.customer('c1').logs[0].color, 'red"><b>x</b>');
       for (const sort of ['date', 'customer']) { s.run(`openSheet('history-sheet'); setHistorySort('${sort}')`); same('이력에 같은 이름의 항목이 있음 - 전체 이력 ' + sort, [dots('history-body')(s), s.$('history-body').textContent.includes('더미1'), s.$('history-body').querySelectorAll('b').length], [['#111111'], true, 0]); }
       s.run("openSheet('daily-sheet')"); s.set('daily-date-input', '2026-12-01'); s.run('renderTodayLogs()'); check('이력에 같은 이름의 항목이 있음 - 오늘 기록', s.$('today-logs').textContent.includes('더미1'), s.$('today-logs').textContent); });
-    await part('핀 그림', async () => { const { s } = await make(); const svg = [...s.pins].map(p => p.o.image && p.o.image.src).filter(Boolean).map(u => Buffer.from(u.split(',')[1], 'base64').toString()); const fills = svg.map(t => (/<path [^>]*?fill="([^"]*)"/.exec(t) || [])[1]);
-      same('핀 그림', WANT.concat('red').map(c => fills.filter(f => f === c).length), [6, 6, 6, 2, 2, 0]); check('핀 그림 - 태그가 생기지 않음', svg.length > 0 && !svg.some(t => t.includes('<b>')), svg.find(t => t.includes('<b>'))); });
+    await part('핀 그림', async () => { const { s } = await make(); const fills = s.dots().map(x => x.attrs.fill);
+      same('핀 그림', WANT.concat('red').map(c => fills.filter(f => f === c).length), [6, 6, 6, 2, 2, 0]); check('핀 그림 - 태그가 생기지 않음', fills.length > 0 && !fills.some(t => t.includes('<b>')), fills.find(t => t.includes('<b>'))); });
     await part('이름만 고쳐 저장', async () => { const { W, s } = await make(), before = W.load().categories.map(k => k.color); s.run("openSheet('category-sheet')"); s.doc.querySelectorAll('.category-name-input').forEach((i, n) => { if (n < 5) { i.value = '바뀐' + n; i.fire('change'); } }); s.tap('saveCategories()'); await W.run(3000);
       const d = W.load().categories; same('이름만 고쳐 저장', [d.map(k => k.name).slice(0, 5), d.map(k => k.color)], [['바뀐0', '바뀐1', '바뀐2', '바뀐3', '바뀐4'], before]); same('서버의 색상은 처음 값', before.slice(0, 2).concat(before.slice(3, 5)), COLORS.slice(0, 2).concat(COLORS.slice(3, 5))); });
     await part('색상 검사', async () => { const { s } = await make(); s.run("openSheet('category-sheet')"); s.run('openColorPicker({ clientX: 0, clientY: 0, stopPropagation() {} }, 0)');
@@ -1111,7 +1111,7 @@ const tests = {
     check('찾은 곳이 있음', found.length >= 4, found); same('순번과 정해진 색상뿐', [...new Set(found)].sort(), ['col', 'i']);
   },
   '25. 버전': async () => {
-    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v7.00');
+    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v7.10');
   },
   '26. 고객사명이 자바스크립트의 정해진 이름과 같음': async () => {
     const names = ['constructor', '일반1', '__proto__', 'constructor', 'toString', '일반2'], all = names.map((_, i) => 'c' + (i + 1));

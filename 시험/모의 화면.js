@@ -7,6 +7,7 @@
  *    실제 카카오 지도의 수도권에서 잰 값입니다. 지도의 동작(누르기 등)은 mapFire 로 일으킵니다.
  *  - 화면과 분리된 작업(Worker): 넘긴 코드를 실행합니다. 배치 계산은 오래 걸리므로 workers 를 켠 시험에서만 답합니다.
  *  - 길찾기: navi 를 정한 시험에서만 답합니다. 정하지 않으면 연결되지 않은 것과 같습니다. 실제 서버에는 요청하지 않습니다.
+ *  - 화면 테마: 본문보다 먼저 실행하는 테마 스크립트를 함께 실행합니다. 기기의 설정은 deviceDark 로 정하고 setDeviceDark 로 바꿉니다.
  *  - 글자의 너비: 실제 브라우저에서 잰 비율로 어림합니다.
  *  - 시각과 타이머: 모의 기기의 시계를 씁니다.
  * 환경 변수 SCREEN_HTML 로 다른 화면 파일을 지정할 수 있습니다. 고객 정보와 키는 넣지 않습니다.
@@ -136,6 +137,7 @@ function parse(doc, text, root) {
 
 // ── 화면의 원문 ──
 const scripts = [...html.matchAll(/<script>\n([\s\S]*?)<\/script>/g)].map(m => m[1]);
+const early = [...html.matchAll(/<script id="[\w-]+">\n([\s\S]*?)<\/script>/g)].map((m, i) => new vm.Script(m[1], { filename: '먼저 실행하는 스크립트 ' + (i + 1) }));
 const compiled = scripts.map((s, i) => new vm.Script(s, { filename: '화면 스크립트 ' + (i + 1) }));
 const bodyHtml = html.slice(html.indexOf('>', html.indexOf('<body')) + 1, html.lastIndexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, '');
 
@@ -160,6 +162,8 @@ class Screen {
       copied: null, savedAs: null, // 복사한 글자와 내려받은 파일의 이름
       workers: false,             // 분리된 작업이 답하는지. false 이면 계산 중인 채로 남고, 'none' 이면 이 기능이 없는 브라우저입니다
       works: [],                  // 분리된 작업에 맡긴 내용
+      deviceDark: null,           // 기기의 화면 설정이 어두운지. null 이면 알려 주지 않는 브라우저입니다
+      storeBlocked: null,         // 이 이름의 저장소를 읽고 쓰지 못하게 합니다
       readTime: 10,               // 파일을 읽는 데 걸리는 시간(ms)
       toasts: [], prompts: 0, reloads: 0, errors: [], shown: [], holds: [], listeners: {}
     }, options);
@@ -242,7 +246,9 @@ class Screen {
       terminate() { this.stopped = true; }
     }
 
-    const store = this.device.storeFor(this);
+    const kept = this.device.storeFor(this), blocked = f => (k, ...a) => { if (k === this.storeBlocked) throw new Error('저장소를 쓸 수 없음'); return kept[f](k, ...a); };
+    const store = this.storeBlocked === null ? kept : { getItem: blocked('getItem'), setItem: blocked('setItem'), removeItem: blocked('removeItem') };
+    this.deviceTheme = { matches: !!this.deviceDark, heard: [], addEventListener(k, f) { this.heard.push(f); } };
     const box = this.box = {
       document: doc, localStorage: store, kakao: { maps }, google,
       console: { log() {}, warn() {}, info() {}, error: (...a) => me.errors.push(a.map(x => String(x && x.stack || x)).join(' ')) },
@@ -258,10 +264,11 @@ class Screen {
       // 엑셀 파일은 { 시트 이름: [행] } 을 그대로 넘깁니다.
       XLSX: { read: book => { if (!book || typeof book !== 'object') throw new Error('엑셀 파일이 아닙니다'); return { SheetNames: Object.keys(book), Sheets: book }; }, utils: { sheet_to_json: rows => copy(rows) } }
     };
+    if (this.deviceDark !== null) box.matchMedia = () => this.deviceTheme;
     box.window = box; box.self = box;
     this.context = vm.createContext(box);
     doc.run = (code, el, e) => guard(() => vm.runInContext('(function (event) {' + code + '\n})', this.context).call(el, e))();
-    compiled.forEach(s => s.runInContext(this.context));
+    early.concat(compiled).forEach(s => s.runInContext(this.context));
     // 저장 상태와 알림 문구를 차례로 적습니다.
     const toast = doc.getElementById('toast'), add = toast.classList.add;
     toast.classList.add = c => { add(c); if (c === 'show') me.toasts.push(toast.textContent); };
@@ -294,6 +301,7 @@ class Screen {
     if (this.dead) return new Promise(() => {});
     return answer(r);
   }
+  setDeviceDark(on) { this.deviceTheme.matches = on; this.deviceTheme.heard.forEach(f => f({ matches: on })); }
   letGo() { const h = this.holds; this.holds = []; h.forEach(f => f()); }
   emit(kind, e) { (this.listeners[kind] || []).forEach(f => f(e || {})); }
   start() { this.emit('load'); return this; }

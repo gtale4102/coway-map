@@ -82,7 +82,7 @@ const itemRows = (s, kind) => s.$('reimport-body').querySelectorAll('.contact-ro
 const itemText = (s, kind) => itemRows(s, kind).map(r => r.textContent).join();
 const asList = (s, kind) => ({ textContent: itemText(s, kind), querySelectorAll: q => itemRows(s, kind).flatMap(r => r.querySelectorAll(q)) });
 // 미리보기의 「참고」 구역에 표시된 문구
-function notes(s) { const all = s.$('reimport-body').children, from = all.findIndex(x => x.textContent === '⚠️ 참고'), out = []; for (let i = from + 1; from >= 0 && i < all.length && !/section-divider|empty-state/.test(all[i].className) && !all[i].querySelectorAll('button').length; i++) out.push(all[i].textContent); return out; }
+function notes(s) { const all = s.$('reimport-body').children, from = all.findIndex(x => x.textContent === '참고'), out = []; for (let i = from + 1; from >= 0 && i < all.length && !/section-divider|empty-state/.test(all[i].className) && !all[i].querySelectorAll('button').length; i++) out.push(all[i].textContent); return out; }
 const sizes = (W, id) => { const c = onServer(W, id); return [c.addresses.length, c.logs.length]; };
 // 새 화면
 const two = n => String(n).padStart(2, '0');
@@ -911,10 +911,10 @@ const tests = {
       ['오늘 기록', s => { s.run("openSheet('daily-sheet')"); s.set('daily-date-input', '2026-11-01'); s.run('renderTodayLogs()'); }, 'today-logs', '.log-row', 1, { 이름: N(6), 메모: '이력l6' + ODD }],
       ['목록', list, 'list-body', '.list-item-row', 6, { 이름: N(1), '구분과 주소': '구분a1' + ODD + ' · 주소b1' + ODD, '최근 날짜': '최근: ' + when('전화' + ODD), 분류: K2, 폴더: '폴더1' + ODD, '폴더의 고객사': N(5), '같은 이름 묶음': N(3), '묶음의 최근 날짜': '최근 컨택: ' + when('묶음' + ODD), '묶음의 구분': '구분a3' + ODD, '묶음의 주소': '주소a4' + ODD, '묶음의 분류와 담당자': K1 + ' · 담당a3' + ODD }],
       ['목록(선택 모드)', s => { list(s); s.run('listSelectMode = true; renderListBody()'); }, 'list-body', '.list-item-checkbox', 6, { 이름: N(1), 묶음: N(3) }],
-      ['폴더 이동', s => { pick(s, 'c1'); s.run('openFolderPicker()'); }, 'folder-picker-list', 'button', 1, { 폴더: '📁 폴더1' + ODD }],
+      ['폴더 이동', s => { pick(s, 'c1'); s.run('openFolderPicker()'); }, 'folder-picker-list', 'button', 1, { 폴더: '폴더1' + ODD }],
       ['병합 확인', s => { pick(s, 'c1', 'c2'); s.run('openMergeConfirm()'); }, 'merged-pin-list', 'input', 2, { '이름 목록': `"${N(1)}", "${N(2)}"의`, '기준 이름': `이력이 "${N(1)}" 하나로`, '분류와 이름': K1 + ' (' + N(1) + ')', '둘째 분류': K2 + ' (' + N(2) + ')' }],
       ['휴지통', s => s.run("openSheet('trash-sheet')"), 'trash-body', '.contact-row', 1, { 이름: N(8), '분류와 삭제일': K1 + ' · 삭제일: "><b>x</b>' }],
-      ['검색 결과', s => { s.set('search-input', '이름'); s.run('onSearch()'); }, 'search-results', '.result-item', 8, { '주소 여러 개': N(1), 구분: '📍 구분a1' + ODD, 주소: '📍 주소b1' + ODD, '주소 1개': N(2), '주소 1개의 구분': '구분a2' + ODD, '주소 1개의 주소': '주소a4' + ODD }],
+      ['검색 결과', s => { s.set('search-input', '이름'); s.run('onSearch()'); }, 'search-results', '.result-item', 8, { '주소 여러 개': N(1), 구분: '구분a1' + ODD, 주소: '주소b1' + ODD, '주소 1개': N(2), '주소 1개의 구분': '구분a2' + ODD, '주소 1개의 주소': '주소a4' + ODD }],
       ['검색 표시줄', s => { s.set('search-input', '찾기' + ODD); s.run('applyMapSearchFilter()'); }, 'map-search-chip', 'button', 1, { 검색어: '"' + ('찾기' + ODD).toLowerCase() + '" 검색' }],
       ['컨택 기록의 고객사 검색', s => { s.run("openSheet('daily-sheet')"); s.set('daily-search', '이름'); s.run('filterDailyCustomers()'); }, 'daily-search-results', '[onmousedown]', 7, { '주소 여러 개': N(1) + ' · 2개 주소', 구분: '└ 구분a1' + ODD, 주소: '└ 주소b1' + ODD, '주소 1개': N(2) }],
       ['컨택 기록의 주소 선택', s => { s.run("openSheet('daily-sheet')"); s.run("selectDailyCustomer('c1', customers[0].name, null)"); }, 'daily-address-select', 'option', 2, { 구분: '구분a1' + ODD, 주소: '주소b1' + ODD }],
@@ -1008,12 +1008,13 @@ const tests = {
       manualFolders: [], routeHistory: [], trash: COLORS.map((_, i) => customer(i + 11, { category: 'k' + i, addresses: [], logs: [], deletedAt: '2026-12-0' + (9 - i) + 'T00:00:00.000Z' }))
     });
     const dots = (id, sel) => s => s.$(id).querySelectorAll(sel || '.legend-dot').map(d => d.style.background);
+    const ownColor = el => el.style.borderColor || el.style.color || '테마 색', THEMED = COLORS.map(() => '테마 색'); // 테두리와 글자에는 분류 색을 쓰지 않습니다
     const each = f => s => COLORS.map((_, i) => f(s, i)), all = ids(COLORS.map((_, i) => ({ id: 'c' + (i + 1) })));
     const cases = [
-      ['지도 범례', () => {}, s => dots('legend-bar')(s).slice(1, 6)], ['지도 범례의 테두리와 글자', () => {}, s => s.doc.querySelectorAll('#legend-bar .legend-chip').slice(1, 6).map(c => c.style.borderColor === c.style.color ? c.style.color : [c.style.borderColor, c.style.color])],
+      ['지도 범례', () => {}, s => dots('legend-bar')(s).slice(1, 6)], ['지도 범례의 테두리와 글자', () => {}, s => s.doc.querySelectorAll('#legend-bar .legend-chip').slice(1, 6).map(ownColor), THEMED],
       ['같은 주소 핀의 선택 창', s => s.run('openMergedChooser(customers.map(c => ({ c, addr: c.addresses[0] })))'), s => s.doc.querySelectorAll('#merged-pin-list .contact-row').map(r => r.children[0].style.background)],
-      ['상세', () => {}, each((s, i) => { s.run(`openDetail('c${i + 1}')`); return dots('detail-body')(s)[0]; })], ['상세의 테두리와 글자', () => {}, each((s, i) => { s.run(`openDetail('c${i + 1}')`); const b = s.doc.querySelectorAll('.customer-badge')[0]; return b.style.borderColor === b.style.color ? b.style.color : [b.style.borderColor, b.style.color]; })],
-      ['상세의 선택한 주소', () => {}, each((s, i) => { s.run(`openDetail('c${i + 1}', null, 'a${i + 1}')`); return s.$('detail-body').all().find(n => /^padding:10px; margin-bottom:6px/.test(n.attrs.style || '')).style.border.replace('1px solid ', ''); })],
+      ['상세', () => {}, each((s, i) => { s.run(`openDetail('c${i + 1}')`); return dots('detail-sheet')(s)[0]; })], ['상세의 테두리와 글자', () => {}, each((s, i) => { s.run(`openDetail('c${i + 1}')`); return ownColor(s.doc.querySelectorAll('.customer-badge')[0]); }), THEMED],
+      ['상세의 선택한 주소', () => {}, each((s, i) => { s.run(`openDetail('c${i + 1}', null, 'a${i + 1}')`); return s.$('detail-body').querySelectorAll('.addr-card').find(n => /(^| )on( |$)/.test(n.attrs.class)).style.border.replace('1px solid ', ''); })],
       ['목록', s => s.run("openSheet('list-sheet')"), dots('list-body')], ['목록의 같은 이름 묶음', s => s.run("customers.forEach(c => { c.name = '같은 이름'; }); openSheet('list-sheet'); toggleListFolder('folder_' + encodeURIComponent('같은 이름'))"), dots('list-body')],
       ['병합 확인', s => { pick(s, ...all); s.run('openMergeConfirm()'); }, dots('merged-pin-list')], ['휴지통', s => s.run("openSheet('trash-sheet')"), dots('trash-body')],
       ['검색 결과(주소 여러 개)', s => { s.set('search-input', '더미'); s.run('onSearch()'); }, dots('search-results')], ['검색 결과(주소 1개)', s => { s.run('customers.forEach(c => { c.addresses.length = 1; })'); s.set('search-input', '더미'); s.run('onSearch()'); }, dots('search-results')],
@@ -1023,7 +1024,7 @@ const tests = {
       ['전체 이력(날짜순)', s => s.run("openSheet('history-sheet'); setHistorySort('date')"), dots('history-body')], ['전체 이력(고객사순)', s => s.run("openSheet('history-sheet'); setHistorySort('customer')"), dots('history-body')],
       ['경유지 선택(주소 여러 개)', s => { s.set('route-picker-search', ''); s.run('renderRoutePicker()'); }, dots('route-picker-list')], ['경유지 선택(주소 1개)', s => { s.run('customers.forEach(c => { c.addresses.length = 1; })'); s.set('route-picker-search', ''); s.run('renderRoutePicker()'); }, dots('route-picker-list')]
     ];
-    for (const [name, open, see] of cases) await part(name, async () => { const { W, s } = await make(); await open(s, W); same(name, see(s), WANT); same(name + ' - 태그가 생기지 않음', s.doc.querySelectorAll('b').length, 0); });
+    for (const [name, open, see, want] of cases) await part(name, async () => { const { W, s } = await make(); await open(s, W); same(name, see(s), want || WANT); same(name + ' - 태그가 생기지 않음', s.doc.querySelectorAll('b').length, 0); });
     await part('이력에 같은 이름의 항목이 있음', async () => { // 자료 파일의 이력에 든 다른 항목도 저장되므로, 화면이 쓰는 이름과 같아도 고객사의 값을 덮지 않아야 합니다.
       const d = sample(); d.customers = [customer(1, { logs: [log('l1', { color: 'red"><b>x</b>', customerName: '다른 이름', customerId: 'c99' })] })]; const { s } = await ready(d); same('이력에 같은 이름의 항목이 있음 - 저장됨', s.customer('c1').logs[0].color, 'red"><b>x</b>');
       for (const sort of ['date', 'customer']) { s.run(`openSheet('history-sheet'); setHistorySort('${sort}')`); same('이력에 같은 이름의 항목이 있음 - 전체 이력 ' + sort, [dots('history-body')(s), s.$('history-body').textContent.includes('더미1'), s.$('history-body').querySelectorAll('b').length], [['#111111'], true, 0]); }
@@ -1111,7 +1112,7 @@ const tests = {
     check('찾은 곳이 있음', found.length >= 4, found); same('순번과 정해진 색상뿐', [...new Set(found)].sort(), ['col', 'i']);
   },
   '25. 버전': async () => {
-    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v7.20');
+    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v8.00');
   },
   '26. 고객사명이 자바스크립트의 정해진 이름과 같음': async () => {
     const names = ['constructor', '일반1', '__proto__', 'constructor', 'toString', '일반2'], all = names.map((_, i) => 'c' + (i + 1));

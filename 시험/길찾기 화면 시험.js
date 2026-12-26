@@ -68,7 +68,7 @@ const tests = {
     const { W, s } = await ready(); await route(W, s);
     same('1km 안쪽만 지나는 순서로', nearby(s), NEAR); same('제목', s.$('route-nearby').querySelector('.route-list-title').textContent, '경로 주변 고객사 3곳');
     same('점의 구분', roles(s), { 출발상사: 'stop', 경유상사: 'stop', 목적상사: 'stop', 뒤쪽상사: 'near', 앞쪽의원: 'near', 안쪽상사: 'near', 바깥상사: 'far', 먼상사: 'far' });
-    same('요약', summary(s), '총 8.8km · 약 29분 (실시간 교통상황 반영)');
+    same('요약', summary(s), '29분 8.8km 실시간 교통상황 반영');
     s.run("setOwnerFilter('all')"); same('담당자를 바꾸면 목록도 바뀜', nearby(s).map(r => r[0]), ['앞쪽의원', '안쪽상사', '뒤쪽상사', '상대상사']);
   },
   '2. 상호명의 표시와 되돌림': async () => {
@@ -93,9 +93,9 @@ const tests = {
   '4. 경유 추가와 제외': async () => {
     const { W, s } = await ready(); await route(W, s); const asked = s.naviCalls.length; via(s, 'route-nearby', '뒤쪽상사'); await W.run(100);
     same('두 번째 구간의 도착지 앞에 들어감', stops(s), ['경유상사', '뒤쪽상사', '목적상사']); same('다시 계산', [s.naviCalls.length - asked, s.naviCalls[asked][0]], [3, { lat: 37.5, lng: 127 }]);
-    same('차이를 표시', [summary(s), s.toasts[s.toasts.length - 1]], ['총 8.8km · 약 39분 (10분 증가) (실시간 교통상황 반영)', '총 8.8km · 약 39분 (10분 증가)']); same('목록에서 빠짐', nearby(s).map(r => r[0]), ['앞쪽의원', '안쪽상사']);
+    same('차이를 표시', [summary(s), s.toasts[s.toasts.length - 1]], ['39분 8.8km 10분 증가 실시간 교통상황 반영', '총 8.8km · 약 39분 (10분 증가)']); same('목록에서 빠짐', nearby(s).map(r => r[0]), ['앞쪽의원', '안쪽상사']);
     same('넣은 값의 모양', copy(s.run('routeStops[1]')), { id: 'c4', stopKey: 'c4_0', name: '뒤쪽상사', lat: 37.5, lng: 127.07 }); s.run('openRouteAddPicker()'); check('추가 창의 표시', s.$('route-picker-list').querySelectorAll('.route-stop-row').find(r => r.textContent.includes('뒤쪽상사')).textContent.includes('✓')); s.run('closeRoutePicker()');
-    s.tap('removeRouteStop(1)'); await W.run(100); same('제외하면 다시 계산', [stops(s), summary(s), nearby(s).length], [['경유상사', '목적상사'], '총 8.8km · 약 29분 (10분 감소) (실시간 교통상황 반영)', 3]);
+    s.tap('removeRouteStop(1)'); await W.run(100); same('제외하면 다시 계산', [stops(s), summary(s), nearby(s).length], [['경유상사', '목적상사'], '29분 8.8km 10분 감소 실시간 교통상황 반영', 3]);
     tap(s, '앞쪽의원'); via(s, 'route-spot-list', '앞쪽의원'); await W.run(100); same('지도에서 첫 구간에 추가', [stops(s), spotRows(s)], [['앞쪽의원', '경유상사', '목적상사'], [['앞쪽의원', '경로에서 100m 이내', '상세 보기']]]);
     for (let i = 0; i < 3; i++) { s.tap('removeRouteStop(0)'); await W.run(100); } same('남은 곳이 없으면 경로를 지움', [stops(s), summary(s), labels(s), s.run('routeView'), s.run('routePolylines.length')], [[], '', MINE, null, 0]);
   },
@@ -111,7 +111,7 @@ const tests = {
   '6. 길찾기 실패': async () => {
     const { W, s } = await ready(null, { navi: null }); await route(W, s); same('직선으로 표시', [summary(s), copy(s.run('routePolylines.map(p => p.o.strokeStyle)')), nearby(s), labels(s)], ['직선으로 표시됩니다 (API 연결 실패)', ['shortdash', 'shortdash'], [], ['경유상사', '목적상사', '출발상사']]);
     tap(s, '뒤쪽상사'); same('거리를 적지 않음', spotRows(s), [['뒤쪽상사', '', '상세 보기,경유 추가']]); s.navi = navi; via(s, 'route-spot-list', '뒤쪽상사'); await W.run(100);
-    same('직선에서도 위치를 정함 · 앞 계산이 직선이면 차이가 없음', [stops(s), summary(s)], [['경유상사', '뒤쪽상사', '목적상사'], '총 8.8km · 약 39분 (실시간 교통상황 반영)']);
+    same('직선에서도 위치를 정함 · 앞 계산이 직선이면 차이가 없음', [stops(s), summary(s)], [['경유상사', '뒤쪽상사', '목적상사'], '39분 8.8km 실시간 교통상황 반영']);
     s.navi = (a, b) => b.lng > 127.09 ? { routes: [{ result_code: 1 }] } : navi(a, b); s.tap('removeRouteStop(1)'); await W.run(100); same('한 구간만 실패하면 그 구간 주변은 찾지 않음', [nearby(s).map(r => r[0]), summary(s)], [['앞쪽의원'], '직선으로 표시됩니다 (API 연결 실패)']);
   },
   '7. 태그와 따옴표가 든 상호명': async () => {
@@ -120,7 +120,7 @@ const tests = {
     same('태그가 생기지 않음', ['route-nearby', 'route-spot', 'route-stops', 'map'].map(id => s.$(id).querySelectorAll('b').length), [0, 0, 0, 0]);
   },
   '8. 뒤로가기': async () => {
-    const { W, s } = await ready(); await route(W, s); tap(s, '먼상사'); s.emit('popstate'); same('작은 창이 닫힘', [s.open('route-spot'), s.open('route-panel'), labels(s)], [false, true, ON_ROUTE]); s.emit('popstate'); same('다음에 동선 짜기 창이 닫히고 경로는 남음', [s.open('route-panel'), s.run('!!routeView')], [false, true]);
+    const { W, s } = await ready(); await route(W, s); tap(s, '먼상사'); s.emit('popstate'); same('작은 창이 닫힘', [s.open('route-spot'), s.open('route-panel'), labels(s)], [false, true, ON_ROUTE]); s.emit('popstate'); same('다음에 길찾기 창이 닫히고 경로는 남음', [s.open('route-panel'), s.run('!!routeView')], [false, true]);
   },
   '9. 분류를 바꾸거나 새 자료를 받음': async () => {
     const { W, s } = await ready(); await route(W, s); s.run("categoryAllMode = false; activeFilters = new Set(['k2']); renderAllMarkers()");
@@ -133,7 +133,7 @@ const tests = {
   '10. 최근 경로': async () => {
     const { W, s } = await ready(); await route(W, s); const names = () => s.data.routeHistory.map(h => h.label); same('경로 계산은 저장', names(), ['출발상사 → 경유상사 → 목적상사']);
     via(s, 'route-nearby', '뒤쪽상사'); await W.run(100); s.tap('removeRouteStop(0)'); await W.run(100); same('추가와 제외는 저장하지 않음', names(), ['출발상사 → 경유상사 → 목적상사']);
-    s.tap('calcRoute()'); await W.run(100); same('다시 누르면 저장', names().length, 2); s.$('route-history').querySelectorAll('.route-hist-label')[1].click(); await W.run(100); same('불러오면 그 경로를 표시', [stops(s), summary(s), labels(s)], [['경유상사', '목적상사'], '총 8.8km · 약 29분 (실시간 교통상황 반영)', ON_ROUTE]);
+    s.tap('calcRoute()'); await W.run(100); same('다시 누르면 저장', names().length, 2); s.$('route-history').querySelectorAll('.route-hist-label')[1].click(); await W.run(100); same('불러오면 그 경로를 표시', [stops(s), summary(s), labels(s)], [['경유상사', '목적상사'], '29분 8.8km 실시간 교통상황 반영', ON_ROUTE]);
     s.run('openRouteAddPicker()'); s.run("addRouteStop('c8', 0, 37.522, 127.06, '먼상사')"); same('추가 창에서 추가하면 경로를 지움', [stops(s), s.run('routeView'), summary(s), nearby(s), copy(s.run('routeSegmentTimes')), labels(s)], [['경유상사', '목적상사', '먼상사'], null, '', [], [], MINE]);
   },
   '11. 한 자리의 여러 고객사 · 여러 지점 · 직접 입력한 경유지': async () => {
@@ -141,7 +141,7 @@ const tests = {
     s.geo = () => ({ lat: 37.5, lng: 127.08 }); plan(s, [['c3', 127.1, '목적상사']]); s.run("openRouteAddPicker(); setRoutePickerTab('address')"); s.set('route-picker-name', '점심 장소'); s.set('route-picker-address', '더미로 5'); s.tap('addRouteStopFromAddress()'); await W.run(100); s.run('moveRouteStop(0, 1)'); s.tap('calcRoute()'); await W.run(100);
     check('직접 입력한 경유지의 이름을 표시', labels(s).includes('점심 장소'), labels(s)); tap(s, '점심 장소'); same('고객사가 아니면 창을 열지 않음', spotRows(s), null);
     tap(s, '이웃상사'); same('고객사마다 한 줄', spotRows(s), [['목적상사', '경로에서 100m 이내', '상세 보기'], ['이웃상사', '경로에서 100m 이내', '상세 보기,경유 추가']]);
-    via(s, 'route-spot-list', '이웃상사'); await W.run(100); check('같은 자리의 고객사를 추가해도 경로를 계산함', stops(s).includes('이웃상사') && /^총 /.test(summary(s)), [stops(s), summary(s)]);
+    via(s, 'route-spot-list', '이웃상사'); await W.run(100); check('같은 자리의 고객사를 추가해도 경로를 계산함', stops(s).includes('이웃상사') && /^\d+분 /.test(summary(s)), [stops(s), summary(s)]);
     via(s, 'route-nearby', '층상사'); await W.run(100); same('여러 지점이면 첫 지점', copy(s.run("routeStops.filter(r => r.id === 'c11').map(r => [r.stopKey, r.name])")), [['c11_1', '층상사 (1층)']]); check('추가한 뒤에는 목록에 없음', !nearby(s).some(r => r[0].startsWith('층상사')), nearby(s));
   }
 };

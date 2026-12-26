@@ -14,7 +14,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>B2BC 지도</title>
-<script type="text/javascript" src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=1f8090d36c43b8db729e5495eb0a0d59&libraries=services,clusterer&autoload=false"></script>
+<script type="text/javascript" src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=1f8090d36c43b8db729e5495eb0a0d59&libraries=services&autoload=false"></script>
 <script src="https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -564,6 +564,18 @@
   }
   .cp-swatch:hover { border-color: #fff; }
 
+  /* 지도의 점 · 연결선 · 상호명. 누르기는 지도가 알려 주는 위치로 판정하므로 이 층은 받지 않습니다 */
+  .map-layer { position: absolute; z-index: 1; pointer-events: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  .map-layer svg { position: absolute; left: 0; top: 0; overflow: visible; fill: none; }
+  .map-label {
+    position: absolute; padding: 0 3px;
+    background: rgba(255,255,255,0.96); color: #111;
+    border: 1px solid rgba(17,17,17,0.35); border-radius: 3px;
+    font-weight: 600; white-space: nowrap;
+  }
+  .map-label i { display: inline-block; width: 7px; height: 7px; border-radius: 4px; margin-right: 3px; }
+  .map-tip { box-shadow: 0 1px 6px rgba(0,0,0,0.35); }
+
   .my-location-dot {
     width: 16px; height: 16px; border-radius: 50%;
     background: #4f7cff;
@@ -1071,7 +1083,8 @@
 <div class="bottom-sheet" id="settings-sheet">
   <div class="sheet-handle"></div>
   <div class="sheet-header">
-    <div class="sheet-title">설정 <span style="font-size:11px; color:var(--text2); font-weight:400;">v7.00</span></div>
+    <!-- v7.10 · 2026-12-26 · 중간 변화 · 지도 표시를 묶음 핀에서 점 · 연결선 · 상호명으로 변경(자료와 저장 방식은 그대로) -->
+    <div class="sheet-title">설정 <span style="font-size:11px; color:var(--text2); font-weight:400;">v7.10</span></div>
     <button class="sheet-close" onclick="closeAllSheets()">✕</button>
   </div>
   <div class="sheet-body">
@@ -3352,11 +3365,10 @@ let categories = [];
 let manualFolders = []; // { id, name } - 사용자가 직접 만든 폴더
 let routeHistory = [];
 let trash = []; // 삭제된 고객사 보관 (복원 가능)
-let markers = {};
 let activeFilters = new Set(); // 비어있으면 = 전체 표시, 채워지면 = 그 분류만 표시
 let categoryAllMode = true;
 let ownerFilter = 'all';
-let showLabels = localStorage.getItem('coway_show_labels_v1') === '1';
+let showLabels = localStorage.getItem('coway_show_labels_v1') !== '0'; // 설정이 없으면 켜진 상태입니다
 let isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 let currentUser = '';
 let editingCustomerId = null;
@@ -3369,10 +3381,6 @@ let mapSearchQuery = '';
 let selectedLogType = null;
 let currentColorTarget = null;
 let map = null;
-let clusterer = null;
-let GHOST_MARKER_IMAGE = null; // 병합 핀의 업체 수 보정용 투명 마커 이미지 - initMap()에서 생성
-// 줌 레벨이 이 값 이상(더 축소된 상태)이면 클러스터링 적용 - 숫자가 클수록 더 축소된 상태
-const CLUSTER_MIN_LEVEL = 9;
 
 // 이전 담당자 목록(contacts)을 주소의 담당자로 옮깁니다. 고객사 하나에 대해, 휴지통에서 복원할 때와 자료 파일에서
 // 가져올 때만 씁니다. 불러온 자료에는 쓰지 않습니다(사용자가 실행하지 않은 변경이 생깁니다).
@@ -4507,44 +4515,12 @@ function initMap() {
     };
     map = new kakao.maps.Map(container, options);
 
-    // 1x1 완전 투명 이미지 - 병합 핀의 업체 수 보정용 "유령 마커"에 사용
-    GHOST_MARKER_IMAGE = new kakao.maps.MarkerImage(
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-      new kakao.maps.Size(1, 1)
-    );
-
-    // 마커 클러스터러 - 많이 축소된 화면에서 밀집된 핀을 숫자 버블로 묶어줌
-    // 확대(레벨이 낮아짐)하면 자동으로 풀리고 개별 핀이 다시 표시됨
-    // 라이브러리 로드 실패 등으로 여기서 오류가 나도 지도 자체는 정상 동작해야 하므로 별도 처리
-    try {
-      clusterer = new kakao.maps.MarkerClusterer({
-        map: map,
-        averageCenter: true,
-        minLevel: CLUSTER_MIN_LEVEL,
-        disableClickZoom: false,
-        gridSize: 38, // 격자를 잘게(기본값보다 작게) 쪼개서 더 세밀한 단위로 묶이게 함
-        calculator: [10, 30],
-        styles: [
-          { width: '36px', height: '36px', background: 'rgba(79,124,255,0.92)', borderRadius: '18px',
-            color: '#fff', textAlign: 'center', fontWeight: '800', fontSize: '13px', lineHeight: '36px',
-            border: '2px solid rgba(255,255,255,0.5)' },
-          { width: '44px', height: '44px', background: 'rgba(124,92,252,0.92)', borderRadius: '22px',
-            color: '#fff', textAlign: 'center', fontWeight: '800', fontSize: '14px', lineHeight: '44px',
-            border: '2px solid rgba(255,255,255,0.5)' },
-          { width: '52px', height: '52px', background: 'rgba(220,38,38,0.92)', borderRadius: '26px',
-            color: '#fff', textAlign: 'center', fontWeight: '800', fontSize: '15px', lineHeight: '52px',
-            border: '2px solid rgba(255,255,255,0.5)' }
-        ]
-      });
-    } catch (clusterErr) {
-      console.error('clusterer init failed, falling back to individual markers', clusterErr);
-      clusterer = null;
-    }
-
-    // 줌 레벨이 클러스터링 경계를 넘나들 때 라벨/배지 표시 여부를 다시 계산
-    kakao.maps.event.addListener(map, 'zoom_changed', () => {
-      renderAllMarkers();
-    });
+    // 지도 단계가 바뀌면 층의 draw 가 불려 점과 상호명을 다시 놓습니다(placeMapLayer).
+    kakao.maps.event.addListener(map, 'idle', fitToScreen);
+    kakao.maps.event.addListener(map, 'resize', () => setTimeout(fitToScreen, 0));
+    kakao.maps.event.addListener(map, 'click', tapMap);
+    kakao.maps.event.addListener(map, 'mousemove', hoverMap);
+    container.onmouseleave = () => hoverMapSpot(null);
 
     // 모바일/PC 구분
     if (navigator.geolocation && isMobile) {
@@ -4655,496 +4631,618 @@ function getCategoryColor(catId) {
   return safeColor(cat && cat.color);
 }
 
-// ==================== 핀 겹침 자동 펼치기 (spiderfy) - 화면 픽셀 기준 ====================
-// 실거리(m)가 아니라 "화면에 실제로 그려지는 픽셀 거리"로 겹침을 판단하고 펼친다.
-// 실거리 기준이면 줌을 축소했을 때 펼친 간격이 몇 픽셀로 쪼그라들어 다시 겹쳐 보이는
-// 문제가 있었음 - 픽셀 기준으로 바꾸면 줌이 얼마든 항상 같은 정도로 떨어져 보인다.
-// 저장된 실제 데이터(c.addresses)는 건드리지 않고, 화면에 그릴 때만 좌표를 보정한다.
-const PIN_OVERLAP_PX = 30;   // 이 픽셀 거리 이내면 "겹친 것"으로 간주
-const PIN_MIN_GAP_PX = 32;   // 펼친 뒤 인접한 핀끼리 최소 이만큼은 떨어지도록 보장
-const PIN_MIN_RADIUS_PX = 16; // 인원이 적을 때 반지름이 너무 작아지지 않도록 하는 최소값
-
-// items: [{ addr: {lat,lng,...}, ... }] - addr.lat/lng를 직접(in-place) 보정한다.
-// proj가 없으면(지도가 아직 준비 안 된 극히 드문 경우) 보정 없이 그대로 둔다.
-function spiderfyPixels(items, proj) {
-  if (!proj) return;
-  const n = items.length;
-  const px = items.map(it => proj.pointFromCoords(new kakao.maps.LatLng(it.addr.lat, it.addr.lng)));
-  const used = new Array(n).fill(false);
-  let groupCounter = 0;
-  for (let i = 0; i < n; i++) {
-    if (used[i]) continue;
-    const group = [i];
-    for (let j = i + 1; j < n; j++) {
-      if (used[j]) continue;
-      if (Math.hypot(px[i].x - px[j].x, px[i].y - px[j].y) <= PIN_OVERLAP_PX) {
-        group.push(j);
-      }
-    }
-    if (group.length > 1) {
-      const cx = group.reduce((s, idx) => s + px[idx].x, 0) / group.length;
-      const cy = group.reduce((s, idx) => s + px[idx].y, 0) / group.length;
-      const groupId = groupCounter++;
-      const gn = group.length;
-      // 인접 핀끼리 호(arc) 거리가 최소 PIN_MIN_GAP_PX는 되도록 반지름을 인원수에 비례해 키움
-      const spreadR = Math.max(PIN_MIN_RADIUS_PX, PIN_MIN_GAP_PX / (2 * Math.sin(Math.PI / gn)));
-
-      // 원래(펼치기 전) 위치가 무리 중심에서 어느 방향에 있었는지(진짜 각도)로 정렬한다.
-      // 이렇게 안 하면 배열 순서대로 임의로 좌/우를 배정하게 되어, 실제로는 분명히
-      // 다른 두 위치(예: A가 B보다 서쪽)인데 펼친 뒤에 화면상 좌우가 뒤바뀌어
-      // 보이는 문제가 생긴다 (확대하면 다시 정상으로 보이는 이유: 줌이 바뀌면
-      // 배열 순서 기반의 우연한 결과도 달라지기 때문).
-      const trueAngle = (idx) => {
-        const dx = px[idx].x - cx, dy = px[idx].y - cy;
-        if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return null; // 완전 동일좌표 - 진짜 각도 없음
-        return Math.atan2(dy, dx);
-      };
-      const ordered = [...group].sort((a, b) => {
-        const ta = trueAngle(a), tb = trueAngle(b);
-        if (ta === null && tb === null) return 0;
-        if (ta === null) return 1;
-        if (tb === null) return -1;
-        return ta - tb;
-      });
-      // 정렬된 첫 항목의 "진짜 각도"를 시작점으로 균등 배치 (0도부터 다시 시작하면
-      // 정렬한 의미가 없어져서 원래 방향과 다시 안 맞게 됨)
-      const baseAngle = trueAngle(ordered[0]) ?? 0;
-
-      ordered.forEach((idx, k) => {
-        const angle = baseAngle + (2 * Math.PI * k) / gn; // 이미 화면(픽셀) 각도라 별도 변환 불필요
-        const nx = cx + spreadR * Math.cos(angle);
-        const ny = cy + spreadR * Math.sin(angle);
-        const latlng = proj.coordsFromPoint(new kakao.maps.Point(nx, ny));
-        items[idx].addr.lat = latlng.getLat();
-        items[idx].addr.lng = latlng.getLng();
-        items[idx].addr.spreadAngleScreen = angle; // 라벨 배치 시 같은 방향을 우선하도록 전달
-        items[idx].addr.groupId = groupId;          // 라벨 탐색 범위를 무리 크기로 제한하는 데 사용
-        used[idx] = true;
-      });
-    } else {
-      used[i] = true;
-    }
-  }
-}
-
 function getCategoryName(catId) {
   const cat = categories.find(c => c.id === catId);
   return cat ? cat.name : '미분류';
 }
 
-// 핀 크기 - 65%로 축소 (라벨 배치 공간 확보 목적). 다른 픽셀 계산도 이 비율에 맞춰 함께 조정됨
-const PIN_SCALE = 0.65;
-const PIN_BASE_W = 38, PIN_BASE_H = 46, PIN_BASE_OFFSET_X = 19, PIN_BASE_OFFSET_Y = 43;
-const PIN_W = Math.round(PIN_BASE_W * PIN_SCALE);
-const PIN_H = Math.round(PIN_BASE_H * PIN_SCALE);
-const PIN_OFFSET_X = Math.round(PIN_BASE_OFFSET_X * PIN_SCALE);
-const PIN_OFFSET_Y = Math.round(PIN_BASE_OFFSET_Y * PIN_SCALE);
+// ==== 지도 배치 계산 시작 ====
+/**
+ * 지도 상호명 배치 계산입니다. 화면 요소를 다루지 않으므로 Web Worker 와 Node 에서 그대로 실행됩니다.
+ *
+ *  - layoutLevel(points, level)  한 지도 단계의 전체 배치를 만듭니다.
+ *      points: [{ x, y, w, h }] - 점의 픽셀 좌표(그 단계의 배율)와 상호명 상자의 크기
+ *      결과:   [{ dx, dy, lx, ly }] - 점을 기준으로 한 상자 왼쪽 위의 위치와 연결선 끝의 위치. 점 바로 옆이면 lx · ly 가 0 입니다.
+ *  - fitLabels(items, view, buttons)  화면 안에 점이 있는데 상호명이 화면 끝에서 잘리거나 단추에 가려진 것만 옮깁니다.
+ *      items: [{ x, y, w, h, at }] - 점의 화면 좌표, 상자의 크기, 지금 배치(위의 결과. 아직 없으면 null)
+ *      view: { w, h } 또는 null(화면을 따지지 않고 배치가 없는 것만 놓음), buttons: [{ x, y, w, h }]
+ *      결과:   [{ i, at }] - 옮길 것만. 빈자리가 없으면 결과에 넣지 않으므로 지금 배치를 유지합니다.
+ */
 
-function makeMarkerImage(color, ringColor, isSpread) {
-  // ringColor: 라벨이 겹쳐서 옮겨진 핀에 한해, 그 핀-라벨-연결선을 한 색으로 묶어주는 식별 테두리
-  // isSpread: 핀 자체 위치가 겹침 방지를 위해 보정(spiderfy)된 경우 - 실제 좌표와
-  // 다를 수 있음을 알 수 있도록 반투명하게 표시 (많이 축소된 화면일수록 보정폭이 커짐)
-  // viewBox는 원래 비율(38x46) 그대로 두고, 실제 렌더 크기(width/height)만 줄여서
-  // SVG가 비율대로 축소 렌더링하도록 함 (path 좌표를 직접 건드릴 필요 없음)
-  const ringAttr = ringColor ? ` stroke="${ringColor}" stroke-width="3"` : '';
-  const groupOpen = isSpread ? '<g opacity="0.65">' : '<g>';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PIN_W}" height="${PIN_H}" viewBox="0 0 ${PIN_BASE_W} ${PIN_BASE_H}">
-    ${groupOpen}
-    <path d="M19 3 C10.163 3 3 10.163 3 19 C3 27 19 43 19 43 C19 43 35 27 35 19 C35 10.163 27.837 3 19 3Z" fill="${color}"${ringAttr}/>
-    <circle cx="19" cy="19" r="7" fill="white" opacity="0.9"/>
-    </g>
-  </svg>`;
-  const encoded = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
-  return new kakao.maps.MarkerImage(encoded, new kakao.maps.Size(PIN_W, PIN_H), { offset: new kakao.maps.Point(PIN_OFFSET_X, PIN_OFFSET_Y) });
+function layoutLabels(pts,o){
+ const K=Object.assign({cr:90,th:75,al:7,q:.0035,amb:9,ln:.55,ov:900,ms:6000,t0:60,t1:.6,init:1,gr:26},o.K||{});const {W,H,obs=[]}=o,n=pts.length,R=6.5,T=o.maxLen||190;let seed=11;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+ const hit=(a,b,g)=>a.x<b.x+b.w+g&&b.x<a.x+a.w+g&&a.y<b.y+b.h+g&&b.y<a.y+a.h+g;
+ const segRect=(x1,y1,x2,y2,r,g)=>{let t0=0,t1=1;const dx=x2-x1,dy=y2-y1;for(const [p,q] of [[-dx,x1-r.x+g],[dx,r.x+r.w+g-x1],[-dy,y1-r.y+g],[dy,r.y+r.h+g-y1]]){if(p===0){if(q<0)return false;continue}const t=q/p;if(p<0){if(t>t1)return false;if(t>t0)t0=t}else{if(t<t0)return false;if(t<t1)t1=t}}return true};
+ const or=(ax,ay,bx,by,cx,cy)=>(bx-ax)*(cy-ay)-(by-ay)*(cx-ax);
+ const cross=(a,b)=>{if(!a.L||!b.L)return false;const p=or(a.x1,a.y1,a.x2,a.y2,b.x1,b.y1)*or(a.x1,a.y1,a.x2,a.y2,b.x2,b.y2),q=or(b.x1,b.y1,b.x2,b.y2,a.x1,a.y1)*or(b.x1,b.y1,b.x2,b.y2,a.x2,a.y2);return p<0&&q<0};
+ const segD=(px,py,s)=>{const dx=s.x2-s.x1,dy=s.y2-s.y1,l=dx*dx+dy*dy||1;let t=((px-s.x1)*dx+(py-s.y1)*dy)/l;t=t<0?0:t>1?1:t;return Math.hypot(px-s.x1-t*dx,py-s.y1-t*dy)};
+ // 주변 밀도의 중심에서 바깥쪽으로 내보냄
+ const out=pts.map(p=>{let sx=0,sy=0,k=0;for(const q of pts){const d=Math.hypot(q.x-p.x,q.y-p.y);if(q!==p&&d<90){const f=1/(d+8);sx+=(p.x-q.x)*f;sy+=(p.y-q.y)*f;k++}}const l=Math.hypot(sx,sy)||1;return [sx/l,sy/l,k]});
+ const cand=pts.map((p,i)=>{const C=[],push=(x,y,L)=>{x=Math.round(x);y=Math.round(y);if(x<2||y<2||x+p.w>W-2||y+p.h>H-2)return;const r={x,y,w:p.w,h:p.h};if(obs.some(b=>hit(r,b,2)))return;let amb=0;for(let j=0;j<n;j++){const q=pts[j];if(j!==i){const gx=Math.max(x-q.x,0,q.x-x-p.w),gy=Math.max(y-q.y,0,q.y-y-p.h),d=gx*gx+gy*gy;if(d<196)amb+=1-Math.sqrt(d)/14+.3}if(q.x>x-R&&q.x<x+p.w+R&&q.y>y-R&&q.y<y+p.h+R)return}
+   const c={x,y,w:p.w,h:p.h,L:0,x1:p.x,y1:p.y,x2:p.x,y2:p.y,s:0};
+   if(L){const mx=x>p.x?x:x+p.w<p.x?x+p.w:Math.max(x+8,Math.min(p.x,x+p.w-8)),my=y>p.y||y+p.h<p.y?(x>p.x+2||x+p.w<p.x-2?y+p.h/2:(y>p.y?y:y+p.h)):y+p.h/2;c.x2=mx;c.y2=my;c.L=Math.hypot(mx-p.x,my-p.y);if(c.L<9||c.L>T)return;
+    let th=0;const u0=Math.min(p.x,c.x2)-R,u1=Math.max(p.x,c.x2)+R,v0=Math.min(p.y,c.y2)-R,v1=Math.max(p.y,c.y2)+R;for(let j=0;j<n;j++)if(j!==i&&pts[j].x>u0&&pts[j].x<u1&&pts[j].y>v0&&pts[j].y<v1){const d=segD(pts[j].x,pts[j].y,c);if(d<R)th+=1-d/R*.5}
+    const dx=(c.x2-p.x)/c.L,dy=(c.y2-p.y)/c.L,al=out[i][2]?1-(dx*out[i][0]+dy*out[i][1]):0;c.s=14+c.L*K.ln+c.L*c.L*K.q+th*16+al*K.al+amb*K.amb}
+   else c.s=0;c.s+=L?0:amb*K.amb;c.a0=Math.min(x,c.x1,c.x2)-1;c.a1=Math.max(x+p.w,c.x1,c.x2)+1;c.b0=Math.min(y,c.y1,c.y2)-1;c.b1=Math.max(y+p.h,c.y1,c.y2)+1;C.push(c)};
+  const g=9,w=p.w,h=p.h;[[p.x+g,p.y-h/2,0],[p.x-g-w,p.y-h/2,1],[p.x-w/2,p.y+g,2],[p.x-w/2,p.y-g-h,2],[p.x+5,p.y+6,3],[p.x-5-w,p.y+6,3],[p.x+5,p.y-6-h,3],[p.x-5-w,p.y-6-h,3]].forEach(([x,y,k])=>{const m=C.length;push(x,y,0);if(C.length>m)C[m].s+=k});
+  if(out[i][2])for(let dy=-T;dy<=T;dy+=p.gy||o.gy||9)for(const dx of (o.dx||[14,22,32,44,58,74,92,112,134,158])){const y=p.y+dy-h/2;if(Math.hypot(dx,dy)<=T){push(p.x+dx,y,1);push(p.x-dx-w,y,1)}}
+  if(out[i][2])for(const dy of [20,30,42,56,72,90])for(const f of [.5,.25,.75]){push(p.x-w*f,p.y+dy,1);push(p.x-w*f,p.y-dy-h,1)}
+  return C});
+ const st=cand.map(()=>-1),pair=(a,b)=>{if(a.a0>b.a1||b.a0>a.a1||a.b0>b.b1||b.b0>a.b1)return 0;let c=0;if(hit(a,b,1))c+=K.ov;if(a.L||b.L){if(cross(a,b))c+=K.cr;if(a.L&&segRect(a.x1,a.y1,a.x2,a.y2,b,0))c+=K.th;if(b.L&&segRect(b.x1,b.y1,b.x2,b.y2,a,0))c+=K.th}return c};
+ const NB=pts.map((p,i)=>pts.map((q,j)=>j).filter(j=>j!==i&&Math.abs(pts[j].x-p.x)<2*T+p.w+pts[j].w&&Math.abs(pts[j].y-p.y)<2*T+40));
+ const cost=(i,k,lim=1e9)=>{if(k<0)return K.ms;const c=cand[i][k];let s=c.s;for(const j of NB[i]){if(st[j]<0)continue;const d=cand[j][st[j]];s+=pair(c,d);if(s>lim)break}return s};
+ // 어려운 것부터 놓고, 그 뒤 자리를 바꿔 가며 개선
+ [...pts.keys()].sort((a,b)=>cand[a].length-cand[b].length||out[b][2]-out[a][2]).forEach(i=>{let b=K.ms,bk=-1;for(let k=0;k<cand[i].length;k++){if(cand[i][k].s>=b)continue;const s=cost(i,k,b);if(s<b){b=s;bk=k}}st[i]=bk});
+ 
+ const near=(i,x,y)=>{let b=1e9,k=-1;const C=cand[i];for(let m=0;m<C.length;m++){const d=Math.abs(C[m].x2-x)+Math.abs(C[m].y+C[m].h/2-y);if(C[m].L&&d<b){b=d;k=m}}return k};
+ if(K.init){ // 몰린 곳은 위아래 순서대로 좌우 두 줄로 세운 배치에서 시작(교차가 거의 없는 출발점)
+  const S=new Set();pts.forEach((_,i)=>{if(S.has(i))return;const g=[],Q=[i];S.add(i);while(Q.length){const a=Q.pop();g.push(a);pts.forEach((q,j)=>{if(!S.has(j)&&Math.hypot(q.x-pts[a].x,q.y-pts[a].y)<K.gr){S.add(j);Q.push(j)}})}
+   if(g.length<4)return;const X0=Math.min(...g.map(a=>pts[a].x)),X1=Math.max(...g.map(a=>pts[a].x)),gx=g.slice().sort((a,b)=>pts[a].x-pts[b].x),room=X0/(X0+W-X1),nl=Math.round(g.length*Math.max(.15,Math.min(.85,.5*.5+room*.5)));
+   [[gx.slice(0,nl),-1],[gx.slice(nl),1]].forEach(([q,sd])=>{if(!q.length)return;q.sort((a,b)=>pts[a].y-pts[b].y);const hh=q.reduce((a,b)=>a+pts[b].h+1,0);let y=Math.max(3,Math.min(H-hh-3,q.reduce((a,b)=>a+pts[b].y,0)/q.length-hh/2));
+    q.forEach(a=>{const k=near(a,sd<0?X0-18:X1+18,y+pts[a].h/2);if(k>=0)st[a]=k;y+=pts[a].h+1})})})}
+ const it=o.iter||60000;
+
+ // 선이 교차하거나 상호명 위를 지나는 두 곳의 자리를 서로 바꿔 봄
+ const swap=(i,Tm)=>{const a=st[i]<0?null:cand[i][st[i]];if(!a||!a.L)return;const js=NB[i].filter(j=>{const b=st[j]<0?null:cand[j][st[j]];return b&&b.L&&(cross(a,b)||segRect(a.x1,a.y1,a.x2,a.y2,b,0)||segRect(b.x1,b.y1,b.x2,b.y2,a,0))});if(!js.length)return;
+  const j=js[(rnd()*js.length)|0],b=cand[j][st[j]],si=st[i],sj=st[j],ki=near(i,b.x2,b.y+b.h/2),kj=near(j,a.x2,a.y+a.h/2);if(ki<0||kj<0)return;
+  const c0=cost(i,si)+cost(j,sj)-pair(a,b);st[i]=ki;st[j]=kj;const c1=cost(i,ki)+cost(j,kj)-pair(cand[i][ki],cand[j][kj]);if(c1>c0-Tm*Math.log(rnd()+1e-9)){st[i]=si;st[j]=sj}};
+ for(let t=0;t<it;t++){const i=(rnd()*n)|0,C=cand[i];if(!C.length)continue;if(t%6===0){swap(i,K.t0*Math.pow(K.t1/K.t0,t/it));continue}const k=(rnd()*C.length)|0,Tm=K.t0*Math.pow(K.t1/K.t0,t/it);if(k===st[i])continue;const a=cost(i,st[i]),lim=a-Tm*Math.log(rnd()+1e-9);if(C[k].s>lim)continue;if(cost(i,k,lim)<=lim)st[i]=k}
+ for(let r=0,ch=true;ch&&r<12;r++){ch=false;for(let i=0;i<n;i++){let b=cost(i,st[i]),bk=st[i];for(let k=0;k<cand[i].length;k++){if(cand[i][k].s>=b)continue;const s=cost(i,k,b);if(s<b-1e-6){b=s;bk=k}}if(bk!==st[i]){st[i]=bk;ch=true}}}
+ return pts.map((p,i)=>st[i]<0?null:cand[i][st[i]]);
 }
 
+// 지도 단계별 연결선의 최대 길이입니다. 넓게 볼수록 점이 몰려 더 먼 빈자리가 필요합니다.
+function maxLineOf(level) { return level <= 8 ? 230 : level === 9 ? 300 : level === 10 ? 400 : 500; }
 
-
-// ==================== 라벨 겹침 자동 회피 (픽셀 단위) ====================
-// 화면에 그려질 위치(픽셀) 기준으로 라벨끼리 겹치는지 판단하고,
-// 겹치면 빈 자리를 찾아 옮긴다. 옮긴 라벨은 원래 핀까지 가는 가는 선으로 연결한다.
-function estimateLabelBox(textOrLines) {
-  const lines = Array.isArray(textOrLines) ? textOrLines : [textOrLines];
-  const w = Math.max(28, ...lines.map(t => t.length * 12 + 14)); // 한글 위주 폰트 기준 추정 너비
-  const h = Math.max(22, lines.length * 18 + 6);
-  return { w, h };
+function layoutLevel(points, level) {
+  if (!points.length) return [];
+  const T = maxLineOf(level), PAD_X = T + 400, PAD_Y = T + 300;
+  const x0 = Math.min(...points.map(p => p.x)) - PAD_X, y0 = Math.min(...points.map(p => p.y)) - PAD_Y;
+  const pts = points.map(p => ({ x: p.x - x0, y: p.y - y0, w: p.w, h: p.h }));
+  const W = Math.max(...pts.map(p => p.x)) + PAD_X, H = Math.max(...pts.map(p => p.y)) + PAD_Y;
+  const dx = [14, 22, 32, 44, 58, 74, 92, 112, 134, 158, 185, 215, 250, 290, 335, 380, 430, 480].filter(d => d <= T);
+  const found = layoutLabels(pts, { W, H, maxLen: T, iter: 60000, dx, K: { cr: 220, th: 220, q: 0.001, t0: 60, ov: 3000 } });
+  const out = found.map((c, i) => c && { dx: c.x - pts[i].x, dy: c.y - pts[i].y, lx: c.L ? c.x2 - pts[i].x : 0, ly: c.L ? c.y2 - pts[i].y : 0 });
+  if (out.some(a => !a)) fitLabels(pts.map((p, i) => ({ x: p.x, y: p.y, w: p.w, h: p.h, at: out[i] })), null, []).forEach(m => { out[m.i] = m.at; });
+  return out;
 }
 
-function boxesOverlap(a, b) {
-  return !(a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y);
-}
-
-// 겹쳐서 옮겨진 핀-라벨-연결선을 하나로 묶어 보여주는 식별 색상 팔레트
-// 분류(카테고리) 색상과는 별개 - 같은 고객사의 여러 지점이 몰려있어도 서로 구분되도록
-// 색상환에서 36도씩 균등하게 뽑은 색 - 비슷한 색끼리 옆에 붙어서 헷갈리는 일이 없도록 함
-const LABEL_LINK_PALETTE = ['#e65555', '#e6ac55', '#c9c955', '#72e655', '#55e68f', '#55c9e6', '#558fe6', '#7255e6', '#c955e6', '#e6559f'];
-// 같은 주소에 서로 다른 고객사가 있을 때 병합된 핀에 쓰는 전용 색상
-// (각 고객사 분류색이 제각각이라 하나로 섞으면 헷갈리므로 중립색 사용)
-const MERGED_PIN_COLOR = '#8b91b5';
-
-function findFreeLabelSlot(defaultBox, placed, pinPx, preferredAngle, maxDist) {
-  const fits = (box) => !placed.some(p => boxesOverlap(box, p));
-  if (fits(defaultBox)) return defaultBox;
-
-  const w = defaultBox.w, h = defaultBox.h;
-  const D = Math.PI / 180;
-
-  // 박스를 점에 중앙정렬하면 가로폭이 넓은 라벨은 절반이 다시 핀 쪽으로 파고들어
-  // 좌우로 보내는 의미가 없어진다. 그래서 오른쪽 방향이면 박스의 왼쪽 모서리를,
-  // 왼쪽 방향이면 오른쪽 모서리를 기준점에 맞춰서 진짜로 그 방향으로만 뻗어나가게 한다.
-  function boxForAngle(angle, dist) {
-    const cx = pinPx.x + dist * Math.cos(angle);
-    const cy = pinPx.y + dist * Math.sin(angle);
-    const cosA = Math.cos(angle);
-    let x;
-    if (cosA > 0.35) x = cx;           // 오른쪽 계열 - 왼쪽 모서리를 기준점에
-    else if (cosA < -0.35) x = cx - w; // 왼쪽 계열 - 오른쪽 모서리를 기준점에
-    else x = cx - w / 2;               // 수직에 가까우면 중앙 정렬
-    return { x, y: cy - h / 2, w, h };
-  }
-
-  // 같은 무리 안 핀들은 spiderfy에서 이미 서로 다른 고유 각도(몇 시 방향)로
-  // 펼쳐져 있다. 라벨도 "수평이냐 좌우냐"가 아니라 그 핀만의 고유 각도를 그대로
-  // 목표로 삼아서, 핀들의 시계방향 순서가 라벨에도 그대로 유지되게 한다.
-  // 이러면 부채살처럼 펼쳐지면서 같은 무리 안에서는 구조적으로 연결선이 교차하지 않는다.
-  const base = (typeof preferredAngle === 'number') ? preferredAngle : -Math.PI / 2;
-  const deviations = [0];
-  for (let d = 15; d <= 180; d += 15) {
-    deviations.push(d * D, -d * D);
-  }
-  const baseAngles = deviations.map(dev => base + dev);
-
-  // 탐색 범위는 자기 무리(군집)의 실제 크기로 제한한다 (maxDist).
-  // 이게 없으면 라벨이 멀리까지 밀려나면서 옆/아래에 있는 "다른" 무리의 영역을
-  // 침범해 위아래·좌우 순서가 뒤바뀌어 보일 수 있다.
-  const RING_GAP = h + 10;
-  const cap = (typeof maxDist === 'number') ? maxDist : (26 + 5 * RING_GAP);
-  const candidates = [];
-  for (let dist = 26; dist <= cap; dist += RING_GAP) {
-    for (const angle of baseAngles) {
-      candidates.push(boxForAngle(angle, dist));
+function fitLabels(items, view, buttons) {
+  const DOT = 6, GAP = 1, EDGE = 2, WEIGHT = 80, LIMIT = 6; // LIMIT: 새 연결선이 다른 선 · 상호명과 이보다 많이 만나면 옮기지 않습니다
+  const hit = (a, b, g) => a.x < b.x + b.w + g && b.x < a.x + a.w + g && a.y < b.y + b.h + g && b.y < a.y + a.h + g;
+  const side = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  const cross = (a, b) => side(a.x1, a.y1, a.x2, a.y2, b.x1, b.y1) * side(a.x1, a.y1, a.x2, a.y2, b.x2, b.y2) < 0 && side(b.x1, b.y1, b.x2, b.y2, a.x1, a.y1) * side(b.x1, b.y1, b.x2, b.y2, a.x2, a.y2) < 0;
+  const through = (s, r) => {
+    let t0 = 0, t1 = 1; const dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+    for (const [p, q] of [[-dx, s.x1 - r.x], [dx, r.x + r.w - s.x1], [-dy, s.y1 - r.y], [dy, r.y + r.h - s.y1]]) {
+      if (p === 0) { if (q < 0) return false; continue; }
+      const t = q / p;
+      if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; }
     }
-  }
+    return true;
+  };
+  const boxOf = p => ({ x: p.x + p.at.dx, y: p.y + p.at.dy, w: p.w, h: p.h });
+  const lineOf = p => p.at.lx || p.at.ly ? { x1: p.x, y1: p.y, x2: p.x + p.at.lx, y2: p.y + p.at.ly } : null;
+  const inside = b => !view || (b.x >= EDGE && b.y >= EDGE && b.x + b.w <= view.w - EDGE && b.y + b.h <= view.h - EDGE);
+  const free = b => inside(b) && !buttons.some(o => hit(b, o, 0));
+  const seen = p => !view || (p.x >= 0 && p.y >= 0 && p.x <= view.w && p.y <= view.h);
+  const near = b => !view || (b.x < view.w && b.y < view.h && b.x + b.w > 0 && b.y + b.h > 0);
 
-  for (const box of candidates) {
-    if (fits(box)) return box;
+  const boxes = items.map(p => p.at ? boxOf(p) : null), lines = items.map(p => p.at ? lineOf(p) : null);
+  const todo = items.map((p, i) => i).filter(i => seen(items[i]) && (!boxes[i] || !free(boxes[i])));
+  if (!todo.length) return [];
+  const before = todo.map(i => [boxes[i], lines[i]]);
+  const edge = i => view ? Math.min(items[i].x, view.w - items[i].x, items[i].y, view.h - items[i].y) : 0;
+  const order = todo.map((i, n) => ({ i, n })).sort((a, b) => edge(a.i) - edge(b.i) || a.i - b.i);
+  const dots = items.filter(p => near({ x: p.x - DOT, y: p.y - DOT, w: DOT * 2, h: DOT * 2 })).map(p => ({ x: p.x - DOT, y: p.y - DOT, w: DOT * 2, h: DOT * 2 }));
+  const moved = [];
+  for (const { i, n } of order) {
+    const p = items[i], w = p.w, h = p.h, slots = [];
+    const add = (x, y) => {
+      x = Math.round(x); y = Math.round(y);
+      const ex = Math.max(x, Math.min(p.x, x + w)), ey = Math.max(y, Math.min(p.y, y + h));
+      slots.push({ x, y, w, h, ex, ey, d: Math.hypot(ex - p.x, ey - p.y) });
+    };
+    for (const [x, y] of [[9, -h / 2], [-9 - w, -h / 2], [-w / 2, 9], [-w / 2, -9 - h], [5, 6], [-5 - w, 6], [5, -6 - h], [-5 - w, -6 - h]]) add(p.x + x, p.y + y);
+    const reach = view ? 300 : 900, step = view ? 1 : 2;
+    for (let dy = -reach; dy <= reach; dy += 9 * step) for (let dx = 14; dx <= reach; dx += (dx < 60 ? 12 : 24) * step) {
+      if (Math.hypot(dx, dy) > reach) break;
+      add(p.x + dx, p.y + dy - h / 2); add(p.x - dx - w, p.y + dy - h / 2);
+    }
+    for (let dy = 20; dy <= reach; dy += 18 * step) for (const f of [0.1, 0.3, 0.5, 0.7, 0.9]) { add(p.x - w * f, p.y + dy); add(p.x - w * f, p.y - dy - h); }
+    slots.sort((a, b) => a.d - b.d);
+    // 아직 옮기지 않은 것의 자리도 비우지 않습니다. 옮기지 못하면 그 자리를 그대로 쓰기 때문입니다.
+    boxes[i] = null; lines[i] = null;
+    const others = boxes.filter(b => b && near(b)), cuts = lines.filter(Boolean);
+    let best = null;
+    for (const s of slots) {
+      if (best && s.d >= best.cost) break;
+      if (!free(s) || others.some(b => hit(s, b, GAP)) || dots.some(b => hit(s, b, 0))) continue;
+      const line = s.d < 12 ? null : { x1: p.x, y1: p.y, x2: s.ex, y2: s.ey };
+      let cost = s.d;
+      if (line) { for (const b of others) if (through(line, b)) cost += WEIGHT; for (const l of cuts) if (cross(line, l)) cost += WEIGHT; }
+      for (const l of cuts) if (through(l, s)) cost += WEIGHT;
+      if (view && cost > s.d + WEIGHT * LIMIT) continue;
+      if (!best || cost < best.cost) best = Object.assign(s, { cost, line });
+    }
+    if (best) {
+      boxes[i] = best; lines[i] = best.line;
+      moved.push({ i, at: { dx: best.x - p.x, dy: best.y - p.y, lx: best.line ? best.ex - p.x : 0, ly: best.line ? best.ey - p.y : 0 } });
+    } else { boxes[i] = before[n][0]; lines[i] = before[n][1]; }
   }
-  return defaultBox; // 끝까지 못 찾으면 기본 위치 유지 (극히 드문 경우 겹칠 수 있음)
+  return moved;
+}
+// ==== 지도 배치 계산 끝 ====
+
+// ==================== 지도 표시 - 점과 상호명 ====================
+// 고객사를 실제 위치에 점으로 표시하고, 상호명은 점 옆이나 가까운 빈자리에 놓아 선으로 잇습니다. 상호명의 자리(배치)는
+// 담당자 보기와 지도 단계마다 화면과 분리된 작업(Web Worker)에서 미리 만들어 기기에 보관하고, 지도 단계가 바뀌면 꺼내
+// 쓰기만 합니다. 점 · 선 · 상호명은 층 하나에 담아 지도에 올리므로 지도를 옮길 때는 할 일이 없습니다.
+const MAP_LAYOUT_KEY = 'coway_map_layout_'; // 뒤에 담당자 보기와 지도 단계를 붙입니다
+const MAP_LAYOUT_VERSION = 1;               // 배치 계산이나 상자의 모양을 바꾸면 올립니다. 보관한 배치를 모두 다시 만듭니다
+const MAP_VIEWS = ['all', 'me', 'partner'];
+const MAP_FIRST_LEVEL = 8, MAP_LAST_LEVEL = 10; // 앱을 열 때의 단계 · 미리 만드는 가장 넓은 단계
+const MAP_PX = 3.2;                         // 카카오 좌표(Coords) 1 의 픽셀은 3.2 / 2^단계 입니다. 단계가 1 늘면 거리가 절반입니다
+const MAP_SAME_SPOT = 0.00004;              // 위도와 경도의 차이가 각각 이보다 작으면 한 자리로 묶습니다
+const MAP_FONT = isMobile ? 10 : 11, MAP_ROW = MAP_FONT + 5;
+const MAP_DOT_REACH = 14;                   // 점의 중심에서 이 거리(px) 안을 누르면 반응합니다
+const MAP_PLACE_NOW = 20;                   // 자리가 없는 상호명이 이보다 많으면 화면에서 놓지 않고 분리된 작업에 맡깁니다
+
+let mapModels = {};      // 담당자 보기별 자리 목록. 자료를 다시 표시할 때마다 새로 만듭니다
+let mapLayouts = {};     // 기기에서 읽었거나 만든 배치. 이름은 「보기_단계」, 없으면 null
+let mapLayer = null;     // 지도에 올린 층
+let mapWorkerOk = true;
+let mapLayoutWorker = null, mapLayoutJob = null;                  // 전체 배치를 만드는 작업과 지금 만드는 것
+let mapFitWorker = null, mapFitSent = null, mapFitAgain = false;  // 화면 끝과 단추를 피하는 작업
+let mapTextPen = null;
+const mapTextWidths = new Map();
+
+function mapTextWidth(text) {
+  if (!mapTextWidths.has(text)) {
+    if (!mapTextPen) {
+      mapTextPen = document.createElement('canvas').getContext('2d');
+      mapTextPen.font = `600 ${MAP_FONT}px ${getComputedStyle(document.body).fontFamily}`;
+    }
+    mapTextWidths.set(text, mapTextPen.measureText(text).width);
+  }
+  return mapTextWidths.get(text);
 }
 
-function renderAllMarkers() {
-  // clear existing
-  Object.values(markers).forEach(m => m.setMap(null));
-  markers = {};
-  if (clusterer) clusterer.clear();
+// 상호명 상자의 크기입니다. 여러 줄이면 줄마다 분류 색 표시(10px)가 붙습니다.
+function mapBoxSize(rows) {
+  return { w: Math.ceil(Math.max(...rows.map(r => mapTextWidth(r.text)))) + 9 + (rows.length > 1 ? 10 : 0), h: rows.length * MAP_ROW + 1 };
+}
 
-  const remindDays = parseInt(localStorage.getItem(REMIND_KEY) || '30');
-  const currentLevel = map ? map.getLevel() : 0;
-  const isClusterZoom = currentLevel >= CLUSTER_MIN_LEVEL;
+// 원래 값을 되찾을 수 없는 짧은 지문을 만듭니다.
+function mapHash(text) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
 
-  // 1차 패스: 필터를 통과한 (고객사, 주소) 항목 수집
-  const rawItems = [];
+// 담당자 보기 하나의 자리 목록입니다. 분류와 검색으로 고른 것은 반영하지 않습니다(같은 배치에서 줄만 감춥니다).
+// 자리: { key 보관에 쓰는 번호, lat, lng, u · v 카카오 좌표, rows: [{ c, text, label, addrId }], w, h, mark 위치와 크기의 지문 }
+function mapModelOf(view) {
+  if (mapModels[view]) return mapModels[view];
+  const spots = [], used = new Set();
   customers.forEach(c => {
     try {
-      if (!categoryAllMode && !activeFilters.has(c.category)) return;
-      if (ownerFilter === 'me' && c.owner !== currentUser) return;
-      if (ownerFilter === 'partner' && c.owner === currentUser) return;
-      if (mapSearchQuery && !customerMatchesQuery(c, mapSearchQuery)) return;
-
-      const addrsWithCoords = (c.addresses || []).filter(a => a.lat && a.lng);
-      if (addrsWithCoords.length === 0 && c.lat && c.lng) {
-        // 구버전 호환 - 대표 좌표만 있는 경우
-        addrsWithCoords.push({ lat: c.lat, lng: c.lng, label: '' });
-      }
-      addrsWithCoords.forEach((addr, idx) => {
-        rawItems.push({ c, idx, addr: { id: addr.id || null, lat: addr.lat, lng: addr.lng, label: addr.label } });
+      if (view === 'me' && c.owner !== currentUser) return;
+      if (view === 'partner' && c.owner === currentUser) return;
+      const places = (c.addresses || []).filter(a => a.lat && a.lng);
+      // 주소에 좌표가 없고 대표 좌표만 있는 이전 고객사
+      if (!places.length && c.lat && c.lng) places.push({ lat: c.lat, lng: c.lng, label: '' });
+      places.forEach(a => {
+        const lat = Number(a.lat), lng = Number(a.lng);
+        let spot = spots.find(s => Math.abs(s.lat - lat) < MAP_SAME_SPOT && Math.abs(s.lng - lng) < MAP_SAME_SPOT);
+        if (!spot) {
+          const p = new kakao.maps.LatLng(lat, lng).toCoords(), u = p.getX(), v = -p.getY();
+          if (!Number.isFinite(u) || !Number.isFinite(v)) return; // 숫자가 아닌 좌표는 표시할 수 없습니다
+          let key = String(a.id || c.id);
+          while (used.has(key)) key += '+';
+          used.add(key);
+          spots.push(spot = { key, lat, lng, u, v, rows: [] });
+        }
+        const row = spot.rows.find(r => r.c === c);
+        if (row) row.places.push(a); else spot.rows.push({ c, places: [a] });
       });
     } catch (err) {
-      console.error('marker collect error for', c.name, err);
+      console.error('marker collect error for', c && c.name, err);
     }
   });
-
-  // 2차 패스: 서로 다른 고객사가 거의 동일한 좌표(같은 주소)에 있으면 핀 하나로 병합.
-  // 같은 고객사가 가진 여러 주소는 병합 대상이 아님(원래부터 서로 다른 위치를 의미).
-  const ADDR_MERGE_M = 4; // 이 실거리(m) 이내면 "같은 주소"로 간주
-  function flatDistM(lat1, lng1, lat2, lng2) {
-    const dLat = (lat2 - lat1) * 111320;
-    const dLng = (lng2 - lng1) * 111320 * Math.cos(lat1 * Math.PI / 180);
-    return Math.sqrt(dLat * dLat + dLng * dLng);
-  }
-  const items = [];
-  const usedRaw = new Array(rawItems.length).fill(false);
-  for (let i = 0; i < rawItems.length; i++) {
-    if (usedRaw[i]) continue;
-    const group = [i];
-    for (let j = i + 1; j < rawItems.length; j++) {
-      if (usedRaw[j]) continue;
-      if (rawItems[i].c.id === rawItems[j].c.id) continue; // 같은 고객사는 병합 안 함
-      if (flatDistM(rawItems[i].addr.lat, rawItems[i].addr.lng, rawItems[j].addr.lat, rawItems[j].addr.lng) <= ADDR_MERGE_M) {
-        group.push(j);
-      }
-    }
-    if (group.length > 1) {
-      group.forEach(idx => { usedRaw[idx] = true; });
-      const members = group.map(idx => rawItems[idx]);
-      items.push({
-        merged: true,
-        members,
-        addr: { lat: members[0].addr.lat, lng: members[0].addr.lng, label: '' }
-      });
-    } else {
-      usedRaw[i] = true;
-      items.push(rawItems[i]);
-    }
-  }
-
-  const clusterMarkers = [];
-  const placedLabelBoxes = [];
-  const proj = map ? map.getProjection() : null;
-  let linkColorIndex = 0;
-
-  // 좌표가 화면상 가까운 항목들을 화면 표시용으로만 살짝 펼침 (원본 데이터는 불변)
-  spiderfyPixels(items, proj);
-
-  // pre-pass: 라벨을 배치하기 전에 "모든" 핀의 화면 픽셀 위치를 먼저 계산해서
-  // 장애물 목록에 등록해둔다. 이렇게 해야 1번 핀의 라벨을 배치할 때도
-  // 아직 처리 안 한 7번 핀 위치까지 미리 알고 피해서 배치할 수 있다.
-  // (먼저 처리된 라벨만 피하는 방식이면, 나중 핀이 먼저 그려진 라벨 밑에 가려질 수 있었음)
-  const groupMaxDist = {}; // groupId(핀 펼치기 무리) -> 그 무리의 픽셀 크기
-  if (!isClusterZoom && showLabels && proj) {
-    items.forEach(it => {
-      const px = proj.pointFromCoords(new kakao.maps.LatLng(it.addr.lat, it.addr.lng));
-      it.pinPx = px;
-      // 핀 이미지(38x46, 하단 중앙이 좌표점)에 맞춘 대략적인 차지 영역
-      placedLabelBoxes.push({ x: px.x - PIN_OFFSET_X, y: px.y - PIN_OFFSET_Y, w: PIN_W, h: PIN_H });
+  const parts = spots.map(s => {
+    s.rows.forEach(r => {
+      const labels = r.places.map(a => a.label).filter(Boolean);
+      r.label = r.places.length > 2 ? r.places.length + '곳' : labels.join(' · ');
+      r.text = r.c.name + (r.places.length > 2 ? ' · ' + r.label : r.label ? ' (' + r.label + ')' : '');
+      r.addrId = r.places.length === 1 ? r.places[0].id || null : null;
     });
-    // 같은 무리(groupId)에 속한 핀들끼리 픽셀상 서로 얼마나 떨어져 있는지로
-    // "이 무리의 실제 크기"를 구한다 - 라벨이 이 범위를 넘어서면 다른 무리를 침범하게 됨
-    items.forEach(it => {
-      if (typeof it.addr.groupId !== 'number') return;
-      const gid = it.addr.groupId;
-      items.forEach(other => {
-        if (other.addr.groupId !== gid) return;
-        const d = Math.hypot(it.pinPx.x - other.pinPx.x, it.pinPx.y - other.pinPx.y);
-        if (!groupMaxDist[gid] || d > groupMaxDist[gid]) groupMaxDist[gid] = d;
-      });
-    });
+    Object.assign(s, mapBoxSize(s.rows));
+    s.mark = mapHash([s.lat, s.lng, s.w, s.h].join('|'));
+    return [s.key, s.mark].concat(s.rows.map(r => r.text)).join('|');
+  });
+  const print = mapHash([MAP_LAYOUT_VERSION, MAP_FONT].concat(parts.sort()).join('\n'));
+  return mapModels[view] = { view, spots, print, at: {} };
+}
 
-    // ── 화면 픽셀 거리 기준 "시야 무리" 재클러스터링 ──────────────────────
-    // 실제 좌표가 18m 이상 떨어져 있어도(=서로 다른 groupId), 줌이 축소된 화면에서는
-    // 화면상 가깝게 붙어 보일 수 있다. 그런 경우 위 groupId 기준만으로는 서로 다른
-    // 무리로 취급되어 라벨 방향이 따로 놀면서 연결선이 꼬인다.
-    // 그래서 "지금 화면에 실제로 보이는 픽셀 거리"로 다시 묶고, 그 시야 무리 전체의
-    // 중심을 기준으로 각 핀의 방향(몇 시 방향)을 새로 매겨서, 화면상 가까운 핀들끼리는
-    // 항상 일관된 부채살 순서로 라벨이 나가도록 한다.
-    const VIEW_NEIGHBOR_PX = 260;
-    const n = items.length;
-    const visited = new Array(n).fill(false);
-    const viewGroups = [];
-    for (let i = 0; i < n; i++) {
-      if (visited[i]) continue;
-      const queue = [i];
-      visited[i] = true;
-      const members = [];
-      while (queue.length) {
-        const cur = queue.shift();
-        members.push(cur);
-        for (let j = 0; j < n; j++) {
-          if (visited[j]) continue;
-          const d = Math.hypot(items[cur].pinPx.x - items[j].pinPx.x, items[cur].pinPx.y - items[j].pinPx.y);
-          if (d <= VIEW_NEIGHBOR_PX) { visited[j] = true; queue.push(j); }
-        }
-      }
-      viewGroups.push(members);
+// 그 단계의 픽셀 좌표입니다. 첫 자리를 원점으로 합니다. 지도를 움직이지 않고 구합니다.
+function mapPoints(model, level) {
+  const k = MAP_PX / Math.pow(2, level), o = model.spots[0];
+  return model.spots.map(s => ({ x: (s.u - o.u) * k, y: (s.v - o.v) * k, w: s.w, h: s.h }));
+}
+
+// ── 배치의 보관 ──
+// 보관하는 것은 { print 자료 지문, spots: [[번호, 위치와 크기의 지문, 상자의 dx, dy, 선 끝의 lx, ly]] } 뿐입니다.
+function savedMapLayout(view, level) {
+  const name = view + '_' + level;
+  if (name in mapLayouts) return mapLayouts[name];
+  let raw = null, found = null;
+  try {
+    raw = localStorage.getItem(MAP_LAYOUT_KEY + name);
+    const v = raw ? JSON.parse(raw) : null;
+    if (v && typeof v.print === 'string' && Array.isArray(v.spots) &&
+        v.spots.every(s => Array.isArray(s) && s.length === 6 && typeof s[0] === 'string' && typeof s[1] === 'string' && s.slice(2).every(Number.isFinite))) {
+      found = { print: v.print, spots: new Map(v.spots.map(([key, mark, dx, dy, lx, ly]) => [key, { mark, dx, dy, lx, ly }])) };
     }
-    viewGroups.forEach(members => {
-      if (members.length < 2) return; // 혼자 떨어져 있으면 기존 기본 위치 로직으로 충분
-      const cx = members.reduce((s, idx) => s + items[idx].pinPx.x, 0) / members.length;
-      const cy = members.reduce((s, idx) => s + items[idx].pinPx.y, 0) / members.length;
-      let maxR = 0;
-      members.forEach(idx => {
-        const dx = items[idx].pinPx.x - cx, dy = items[idx].pinPx.y - cy;
-        const r = Math.hypot(dx, dy);
-        maxR = Math.max(maxR, r);
-        // 중심과 거의 같은 위치(자기 자신이 무리 중심에 가까운 경우)면 기존 spreadAngleScreen으로 대체
-        items[idx].viewAngle = (r > 2) ? Math.atan2(dy, dx)
-          : (typeof items[idx].addr.spreadAngleScreen === 'number' ? items[idx].addr.spreadAngleScreen : 0);
-      });
-      members.forEach(idx => { items[idx].viewMaxR = maxR; });
-    });
-  }
+  } catch (e) { found = null; }
+  if (raw && !found) dropMapLayout(name);
+  return mapLayouts[name] = found;
+}
 
-  items.forEach((item) => {
-    const { addr, pinPx, viewAngle, viewMaxR } = item;
+function dropMapLayout(name) {
+  try { localStorage.removeItem(MAP_LAYOUT_KEY + name); } catch (e) { /* 지우지 못해도 다음에 다시 판정합니다 */ }
+}
+
+function keepMapLayout(model, level, at) {
+  const name = model.view + '_' + level, r = n => Math.round(n * 10) / 10, spots = [];
+  model.spots.forEach((s, i) => { if (at[i]) spots.push([s.key, s.mark, r(at[i].dx), r(at[i].dy), r(at[i].lx), r(at[i].ly)]); });
+  mapLayouts[name] = { print: model.print, spots: new Map(spots.map(([key, mark, dx, dy, lx, ly]) => [key, { mark, dx, dy, lx, ly }])) };
+  delete model.at[level];
+  try { localStorage.setItem(MAP_LAYOUT_KEY + name, JSON.stringify({ print: model.print, spots })); } catch (e) { dropMapLayout(name); }
+}
+
+// 지금 쓸 배치입니다(자리 순서의 목록). 보관한 배치가 없으면 null 이고 점만 표시합니다. 자료가 바뀐 뒤 새 배치가 만들어질
+// 때까지는 바뀌지 않은 자리는 이전 배치를 쓰고, 나머지는 빈자리에 바로 놓습니다.
+function mapLayoutAt(model, level) {
+  if (model.at[level]) return model.at[level];
+  const saved = savedMapLayout(model.view, level);
+  if (!saved) return null;
+  const at = model.spots.map(s => { const x = saved.spots.get(s.key); return x && x.mark === s.mark ? x : null; });
+  const missing = at.filter(x => !x).length;
+  if (missing && missing <= MAP_PLACE_NOW) {
+    fitLabels(mapPoints(model, level).map((p, i) => Object.assign(p, { at: at[i] })), null, []).forEach(m => { at[m.i] = m.at; });
+  }
+  return model.at[level] = at;
+}
+
+// ── 화면과 분리된 작업 ──
+function answerMapWork(e) {
+  const m = e.data;
+  postMessage(m.points ? layoutLevel(m.points, m.level) : fitLabels(m.items, m.view, m.buttons));
+}
+
+function startMapWorker(answer) {
+  try {
+    const code = [layoutLabels, maxLineOf, layoutLevel, fitLabels, answerMapWork].map(String).join('\n') + '\nonmessage = answerMapWork;';
+    const worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+    worker.onmessage = e => answer(e.data);
+    worker.onerror = () => {
+      mapWorkerOk = false;
+      stopMapLayoutWorker();
+      if (mapFitWorker) mapFitWorker.terminate();
+      mapFitWorker = null; mapFitSent = null;
+      planMapLayouts();
+    };
+    return worker;
+  } catch (e) {
+    mapWorkerOk = false;
+    return null;
+  }
+}
+
+function stopMapLayoutWorker() {
+  if (mapLayoutWorker) mapLayoutWorker.terminate();
+  mapLayoutWorker = null; mapLayoutJob = null;
+}
+
+// 다음에 만들 배치입니다. 지금 보기의 지금 단계 → 8단계 → 가까운 단계 순서이고, 그다음이 나머지 담당자 보기입니다.
+function nextMapLayout() {
+  const now = map.getLevel(), levels = [now, MAP_FIRST_LEVEL], near = [];
+  for (let l = 1; l <= MAP_LAST_LEVEL; l++) near.push(l);
+  levels.push(...near.sort((a, b) => Math.abs(a - now) - Math.abs(b - now)));
+  for (const view of [ownerFilter].concat(MAP_VIEWS.filter(v => v !== ownerFilter))) {
+    const model = mapModelOf(view);
+    if (!model.spots.length || model.failed) continue;
+    for (const level of levels) {
+      if (level > MAP_LAST_LEVEL && view !== ownerFilter) continue;
+      const saved = savedMapLayout(view, level);
+      if (!saved || saved.print !== model.print) return { view, level, print: model.print, urgent: view === ownerFilter && level === now };
+    }
+  }
+  return null;
+}
+
+// 없거나 오래된 배치를 하나씩 만듭니다. 자료가 바뀌었거나 지금 표시할 배치가 없으면 만들던 것을 멈추고 새로 시작합니다.
+function planMapLayouts() {
+  const next = map && mapLayer && showLabels ? nextMapLayout() : null;
+  if (!next) { stopMapLayoutWorker(); return; }
+  if (!mapWorkerOk) {
+    if (next.urgent && !mapLayoutJob) { mapLayoutJob = next; setTimeout(makeMapLayoutHere, 0); }
+    return;
+  }
+  const job = mapLayoutJob;
+  if (job) {
+    const same = job.view === next.view && job.level === next.level && job.print === next.print;
+    if (same || (!next.urgent && job.print === mapModelOf(job.view).print)) return;
+    stopMapLayoutWorker();
+  }
+  mapLayoutWorker = mapLayoutWorker || startMapWorker(takeMapLayout);
+  if (!mapLayoutWorker) { planMapLayouts(); return; }
+  mapLayoutJob = next;
+  mapLayoutWorker.postMessage({ points: mapPoints(mapModelOf(next.view), next.level), level: next.level });
+}
+
+// Worker 를 쓸 수 없는 브라우저에서는 지금 단계의 배치만 화면에서 계산합니다.
+function makeMapLayoutHere() {
+  const job = mapLayoutJob, model = job && mapModelOf(job.view);
+  if (!job) return;
+  if (job.view !== ownerFilter || job.level !== map.getLevel()) { mapLayoutJob = null; planMapLayouts(); return; } // 그사이 보기나 단계가 바뀐 경우입니다
+  try {
+    takeMapLayout(layoutLevel(mapPoints(model, job.level), job.level));
+  } catch (err) {
+    console.error('map layout error', err);
+    model.failed = true; mapLayoutJob = null;
+  }
+}
+
+function takeMapLayout(at) {
+  const job = mapLayoutJob, model = job && mapModelOf(job.view);
+  mapLayoutJob = null;
+  if (job && job.print === model.print) {
+    keepMapLayout(model, job.level, at);
+    if (mapLayer && job.view === ownerFilter && job.level === map.getLevel()) { mapLayer.level = null; placeMapLayer(); fitToScreen(); }
+  }
+  planMapLayouts();
+}
+
+// ── 층 ──
+function svgNode(tag, attrs, parent) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  Object.keys(attrs).forEach(k => el.setAttribute(k, attrs[k]));
+  return parent.appendChild(el);
+}
+
+// 지도에 층을 올립니다. 지도를 다시 만들었으면(initMap) 새 지도에 올립니다.
+function ensureMapLayer() {
+  if (mapLayer && mapLayer.map === map) return;
+  if (mapLayer) { try { mapLayer.overlay.setMap(null); } catch (e) { /* 이전 지도가 이미 없어진 경우입니다 */ } }
+  const root = document.createElement('div'); root.className = 'map-layer';
+  const svg = svgNode('svg', { width: 1, height: 1 }, root);
+  const boxes = document.createElement('div'); root.appendChild(boxes);
+  const tip = document.createElement('div'); tip.className = 'map-label map-tip'; tip.style.display = 'none'; root.appendChild(tip);
+  const overlay = new kakao.maps.AbstractOverlay();
+  const layer = mapLayer = { map, overlay, root, boxes, tip, over: null, pointer: false, view: '', origin: null, spots: [], level: null, moved: new Map(), casings: svgNode('g', {}, svg), lines: svgNode('g', {}, svg), dots: svgNode('g', {}, svg) };
+  root.style.fontFamily = getComputedStyle(document.body).fontFamily;
+  root.style.fontSize = MAP_FONT + 'px'; root.style.lineHeight = (MAP_ROW - 1) + 'px';
+  overlay.onAdd = function () { this.getPanels().overlayLayer.appendChild(root); };
+  overlay.onRemove = function () { root.remove(); };
+  overlay.draw = function () { if (mapLayer === layer) placeMapLayer(); };
+  overlay.setMap(map);
+}
+
+// 밝은 분류 색의 선과 테두리를 지도 위에서 알아볼 수 있게 어둡게 합니다.
+function mapInk(color) {
+  const hex = color.length === 4 ? color.slice(1).replace(/./g, '$&$&') : color.slice(1), n = parseInt(hex, 16);
+  const r = n >> 16, g = n >> 8 & 255, b = n & 255, k = (r * 299 + g * 587 + b * 114) / 1000 > 150 ? 0.62 : 1;
+  return `rgb(${r * k | 0},${g * k | 0},${b * k | 0})`;
+}
+
+function mapRowShown(c) {
+  if (!categoryAllMode && !activeFilters.has(c.category)) return false;
+  return !mapSearchQuery || customerMatchesQuery(c, mapSearchQuery);
+}
+
+// 상호명 한 줄입니다. 글자는 textContent 로만 넣습니다.
+function mapRowEl(row, many) {
+  const el = document.createElement('div');
+  if (many) {
+    const mark = document.createElement('i');
+    mark.style.background = getCategoryColor(row.c.category);
+    el.appendChild(mark);
+  }
+  const text = document.createElement('span'); text.textContent = row.text;
+  el.appendChild(text);
+  return el;
+}
+
+// 자료와 고른 조건에 맞춰 점과 상호명을 다시 만듭니다.
+function renderAllMarkers() {
+  if (!map) return;
+  const old = mapModels; mapModels = {};
+  ensureMapLayer();
+  const layer = mapLayer, model = mapModelOf(ownerFilter), before = old[ownerFilter];
+  if (before && before.print === model.print) model.at = before.at;
+  const remindDays = parseInt(localStorage.getItem(REMIND_KEY) || '30');
+  ['casings', 'lines', 'dots', 'boxes'].forEach(k => { layer[k].textContent = ''; });
+  hoverMapSpot(null);
+  if (layer.view !== ownerFilter) layer.moved = new Map();
+  layer.spots = []; layer.level = null; layer.view = ownerFilter;
+  layer.origin = model.spots.length ? new kakao.maps.LatLng(model.spots[0].lat, model.spots[0].lng) : null;
+  model.spots.forEach((spot, i) => {
     try {
-      // 병합된 핀(같은 주소, 다른 고객사)과 일반 핀을 한 로직으로 다루기 위해
-      // 필요한 값들을 먼저 정규화한다.
-      const isMerged = !!item.merged;
-      const color = isMerged ? MERGED_PIN_COLOR : getCategoryColor(item.c.category);
-      const isOverdue = isMerged
-        ? item.members.some(m => m.c.owner === currentUser && checkOverdue(m.c, remindDays))
-        : (item.c.owner === currentUser && checkOverdue(item.c, remindDays));
-      const pinLatLng = new kakao.maps.LatLng(addr.lat, addr.lng);
-      const markerId = isMerged
-        ? 'merged_' + item.members.map(m => m.c.id).join('_')
-        : item.c.id + (item.idx > 0 ? '_' + item.idx : '');
-      const labelLines = isMerged
-        ? item.members.map(m => m.c.name + (m.addr.label ? ' (' + m.addr.label + ')' : ''))
-        : item.c.name + (addr.label ? ' (' + addr.label + ')' : '');
-      const clickHandler = isMerged
-        ? () => openMergedChooser(item.members)
-        : () => openDetail(item.c.id, null, addr.id || null);
-      const titleText = isMerged
-        ? item.members.map(m => m.c.name).join(', ')
-        : item.c.name + (addr.label ? ' (' + addr.label + ')' : '');
-
-      // 라벨 위치를 먼저 계산 - 겹쳐서 옮겨야 하면 핀 테두리에 쓸 식별색도 먼저 정한다
-      let moved = false;
-      let linkColor = null;
-      let labelLatLng = null;
-      const labelText = labelLines;
-
-      if (!isClusterZoom && showLabels && proj) {
-        const size = estimateLabelBox(labelText);
-        const defaultBox = { x: pinPx.x - size.w / 2, y: pinPx.y + 4, w: size.w, h: size.h };
-        // 화면 픽셀 기준 시야 무리에서 계산한 각도를 최우선으로 쓴다 (줌이 축소돼도
-        // 화면상 가까운 핀들끼리는 일관되게 부채살로 펼쳐지도록). 시야 무리가 없으면
-        // 핀 펼치기(spiderfy) 무리 기준 각도로, 그것도 없으면 기본값(위쪽)으로.
-        const preferredAngle = (typeof viewAngle === 'number') ? viewAngle
-          : (typeof addr.spreadAngleScreen === 'number') ? addr.spreadAngleScreen : undefined;
-        // 라벨 탐색 범위도 마찬가지로 화면상 시야 무리의 실제 크기를 우선 기준으로 삼는다.
-        const gid = addr.groupId;
-        const maxDist = (typeof viewMaxR === 'number') ? viewMaxR + size.h + 30
-          : (typeof gid === 'number' && groupMaxDist[gid]) ? groupMaxDist[gid] / 2 + size.h + 30
-          : undefined;
-        const finalBox = findFreeLabelSlot(defaultBox, placedLabelBoxes, pinPx, preferredAngle, maxDist);
-        placedLabelBoxes.push(finalBox);
-        moved = (finalBox.x !== defaultBox.x || finalBox.y !== defaultBox.y);
-        if (moved) {
-          linkColor = LABEL_LINK_PALETTE[linkColorIndex % LABEL_LINK_PALETTE.length];
-          linkColorIndex++;
-          const labelCenterPx = new kakao.maps.Point(finalBox.x + finalBox.w / 2, finalBox.y + finalBox.h / 2);
-          labelLatLng = proj.coordsFromPoint(labelCenterPx);
-        }
+      const rows = spot.rows.filter(r => mapRowShown(r.c));
+      if (!rows.length) return;
+      const color = getCategoryColor(rows[0].c.category), ink = mapInk(color), size = mapBoxSize(rows), s = { spot, i, rows, ink, w: size.w, h: size.h };
+      s.casing = svgNode('path', { stroke: '#fff', 'stroke-width': 4, 'stroke-opacity': 0.9 }, layer.casings);
+      s.line = svgNode('path', { stroke: ink, 'stroke-width': 1.6 }, layer.lines);
+      s.dot = svgNode('g', {}, layer.dots);
+      svgNode('circle', { class: 'map-dot', r: 5.5, fill: color, stroke: '#fff', 'stroke-width': 1.6 }, s.dot);
+      svgNode('circle', { r: 6.6, fill: 'none', stroke: '#111', 'stroke-opacity': 0.55, 'stroke-width': 0.8 }, s.dot);
+      if (rows.some(r => r.c.owner === currentUser && checkOverdue(r.c, remindDays))) {
+        svgNode('circle', { class: 'map-remind', cx: 5, cy: -5, r: 4.6, fill: '#ffd60a', stroke: '#1a1d27', 'stroke-width': 1.4 }, s.dot);
+        svgNode('path', { d: 'M5 -7.6V-4.6M5 -3.2V-2.4', stroke: '#1a1d27', 'stroke-width': 1.4 }, s.dot);
       }
-
-      const markerImg = makeMarkerImage(color, linkColor, typeof addr.groupId === 'number');
-      const marker = new kakao.maps.Marker({
-        position: pinLatLng,
-        image: markerImg,
-        title: titleText
-      });
-      kakao.maps.event.addListener(marker, 'click', clickHandler);
-      markers[markerId] = marker;
-
-      if (clusterer) {
-        clusterMarkers.push(marker);
-        // 병합된 핀(같은 주소에 여러 업체)은 화면에는 아이콘 1개만 보이지만
-        // 실제로는 N개 업체를 대표하는 거라, 클러스터 버블 숫자가 "핀 개수"가 아니라
-        // "업체 개수"를 보여주도록 안 보이는 투명 마커를 (업체수-1)개 같은 위치에 추가한다.
-        // 카카오 클러스터러는 버블 안의 마커 개수만 셀 뿐 마커별 의미를 구분하지 않기 때문에,
-        // 이렇게 하면 표준 클릭/확대 동작은 전혀 건드리지 않으면서 정확한 업체 수가 표시된다.
-        if (isMerged && item.members.length > 1 && GHOST_MARKER_IMAGE) {
-          for (let g = 1; g < item.members.length; g++) {
-            const ghost = new kakao.maps.Marker({
-              position: pinLatLng,
-              image: GHOST_MARKER_IMAGE
-            });
-            clusterMarkers.push(ghost);
-          }
-        }
-      } else {
-        marker.setMap(map);
-      }
-
-      // 많이 축소되어 클러스터링 중일 땐 라벨/배지를 생략해 혼잡을 줄임
-      if (!isClusterZoom) {
-        // 고객사명 라벨 (병합된 핀은 여러 줄로 표시) - 핀과 마찬가지로 클릭하면
-        // 상세정보(또는 병합인 경우 선택 팝업)가 열리도록 DOM 엘리먼트로 만들어
-        // 클릭 이벤트를 직접 붙인다 (문자열 onclick은 고객사명에 따옴표 등 특수문자가
-        // 있으면 깨질 수 있어서 피함).
-        function makeLabelEl(borderColor) {
-          const el = document.createElement('div');
-          el.style.cssText = `background:rgba(15,17,23,${borderColor ? '0.92' : '0.85'});color:#fff;font-size:11px;font-weight:600;padding:2px 6px;border-radius:4px;cursor:pointer;` +
-            (borderColor ? `border:2px solid ${borderColor};` : '');
-          (Array.isArray(labelText) ? labelText : [labelText]).forEach(line => {
-            const lineEl = document.createElement('div');
-            lineEl.style.whiteSpace = 'nowrap';
-            lineEl.textContent = line;
-            el.appendChild(lineEl);
-          });
-          el.addEventListener('click', (e) => { e.stopPropagation(); clickHandler(); });
-          return el;
-        }
-        if (showLabels && proj) {
-          let label;
-          if (!moved) {
-            // 안 겹치는 일반적인 경우 - 기존과 동일한 모양 유지
-            const el = makeLabelEl(null);
-            el.style.marginTop = '4px';
-            el.style.transform = 'translateY(4px)';
-            label = new kakao.maps.CustomOverlay({
-              position: pinLatLng,
-              content: el,
-              yAnchor: 0,
-              zIndex: 10
-            });
-          } else {
-            // 겹쳐서 옮긴 경우 - 핀 테두리와 같은 식별색으로 라벨 테두리 + 연결선 표시
-            label = new kakao.maps.CustomOverlay({
-              position: labelLatLng,
-              content: makeLabelEl(linkColor),
-              yAnchor: 0.5,
-              xAnchor: 0.5,
-              zIndex: 12
-            });
-            // 연결선은 핀의 뾰족한 좌표점이 아니라, 핀 머리(원형 부분) 테두리에서
-            // 라벨이 있는 방향으로 가장 가까운 지점에서 시작하도록 계산
-            const headCenterPx = { x: pinPx.x, y: pinPx.y - Math.round(24 * PIN_SCALE) }; // 핀 머리(원형) 중심의 대략적 픽셀 위치
-            const labelCenterPx = proj.pointFromCoords(labelLatLng);
-            const dx = labelCenterPx.x - headCenterPx.x;
-            const dy = labelCenterPx.y - headCenterPx.y;
-            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-            const PIN_HEAD_R = Math.round(18 * PIN_SCALE); // 핀 머리 반지름보다 살짝 크게 잡아 테두리 바로 바깥에서 시작
-            const edgePx = new kakao.maps.Point(
-              headCenterPx.x + (dx / dist) * PIN_HEAD_R,
-              headCenterPx.y + (dy / dist) * PIN_HEAD_R
-            );
-            const edgeLatLng = proj.coordsFromPoint(edgePx);
-
-            const leader = new kakao.maps.Polyline({
-              path: [edgeLatLng, labelLatLng],
-              strokeWeight: 2,
-              strokeColor: linkColor,
-              strokeOpacity: 0.9,
-              strokeStyle: 'solid'
-            });
-            leader.setMap(map);
-            markers[markerId + '_leader'] = leader;
-          }
-          label.setMap(map);
-          markers[markerId + '_label'] = label;
-        }
-
-        // 리마인드 표시
-        if (isOverdue) {
-          const badge = new kakao.maps.CustomOverlay({
-            position: pinLatLng,
-            content: `<div style="background:#ffd60a;color:#1a1d27;border-radius:50%;width:${Math.round(16*PIN_SCALE)}px;height:${Math.round(16*PIN_SCALE)}px;font-size:${Math.round(10*PIN_SCALE)}px;font-weight:900;display:flex;align-items:center;justify-content:center;margin-top:${Math.round(-40*PIN_SCALE)}px;margin-left:${Math.round(14*PIN_SCALE)}px;box-shadow:0 0 0 2px #1a1d27;">!</div>`,
-            zIndex: 15
-          });
-          badge.setMap(map);
-          markers[markerId + '_badge'] = badge;
-        }
-      }
+      s.box = document.createElement('div'); s.box.className = 'map-label';
+      s.box.style.width = s.w + 'px'; s.box.style.height = s.h + 'px';
+      rows.forEach(r => s.box.appendChild(mapRowEl(r, rows.length > 1)));
+      layer.boxes.appendChild(s.box);
+      layer.spots.push(s);
     } catch (err) {
-      console.error('marker render error for', item.merged ? '(병합핀)' : item.c.name, err);
+      console.error('marker render error for', spot.key, err);
     }
   });
+  placeMapLayer(true);
+  fitToScreen();
+}
 
-  if (clusterer && clusterMarkers.length > 0) {
-    clusterer.addMarkers(clusterMarkers);
+// 층을 제자리에 두고, 지도 단계나 자료가 바뀌었으면 점과 상호명의 위치를 다시 놓습니다. 지도를 옮기는 동안 계속 불립니다.
+// keep 이면 화면 끝에서 옮겨 둔 상호명을 새 결과가 올 때까지 유지합니다.
+function placeMapLayer(keep) {
+  const layer = mapLayer;
+  if (!layer.origin) { planMapLayouts(); return; }
+  const p = map.getProjection().pointFromCoords(layer.origin), level = map.getLevel();
+  if (layer.x !== p.x || layer.y !== p.y) { layer.x = p.x; layer.y = p.y; layer.root.style.left = p.x + 'px'; layer.root.style.top = p.y + 'px'; }
+  if (layer.level === level) return;
+  layer.level = level;
+  if (!keep) layer.moved = new Map();
+  hoverMapSpot(null);
+  const model = mapModelOf(ownerFilter), points = mapPoints(model, level), at = showLabels ? mapLayoutAt(model, level) : null;
+  layer.ready = !!at;
+  layer.spots.forEach(s => {
+    s.x = points[s.i].x; s.y = points[s.i].y;
+    s.dot.setAttribute('transform', `translate(${s.x.toFixed(1)} ${s.y.toFixed(1)})`);
+    s.at = at && at[s.i] ? shrinkMapBox(at[s.i], s.spot, s) : null;
+    const moved = layer.moved.get(s.spot.key);
+    placeMapLabel(s, at && moved && moved.w === s.w && moved.h === s.h ? moved.at : s.at);
+  });
+  planMapLayouts();
+}
+
+// 줄이 감춰져 상자가 작아지면 점에 가까운 변을 그대로 두고, 선의 끝을 작아진 상자에 맞춥니다.
+function shrinkMapBox(at, full, size) {
+  if (size.w === full.w && size.h === full.h) return at;
+  const fit = (d, from, to) => d + from <= 0 ? d + from - to : d >= 0 ? d : d * to / from; // 점의 왼쪽(위) · 오른쪽(아래) · 점에 걸침
+  const dx = fit(at.dx, full.w, size.w), dy = fit(at.dy, full.h, size.h), line = at.lx || at.ly;
+  return { dx, dy, lx: line ? dx + (at.lx - at.dx) * size.w / full.w : 0, ly: line ? dy + (at.ly - at.dy) * size.h / full.h : 0 };
+}
+
+function placeMapLabel(s, at) {
+  s.shown = at;
+  const line = at && (at.lx || at.ly), show = line ? '' : 'none';
+  s.casing.style.display = show; s.line.style.display = show;
+  s.box.style.display = at ? '' : 'none';
+  if (!at) return;
+  s.left = Math.round(s.x + at.dx); s.top = Math.round(s.y + at.dy);
+  s.box.style.left = s.left + 'px'; s.box.style.top = s.top + 'px';
+  s.box.style.borderColor = line ? s.ink : 'rgba(17,17,17,0.35)';
+  if (line) {
+    const d = `M${s.x.toFixed(1)} ${s.y.toFixed(1)}L${(s.x + at.lx).toFixed(1)} ${(s.y + at.ly).toFixed(1)}`;
+    s.casing.setAttribute('d', d); s.line.setAttribute('d', d);
   }
+}
+
+// ── 화면 끝과 단추 ──
+// 지도가 멈추면 화면 끝에서 잘리거나 단추에 가려진 상호명을 옮깁니다. 언제나 보관한 배치에서 다시 구하고 보관하지 않습니다.
+function fitToScreen() {
+  const layer = mapLayer;
+  if (!mapWorkerOk || !layer || !layer.origin || !layer.ready) return;
+  if (mapFitSent) { mapFitAgain = true; return; }
+  const el = document.getElementById('map'), view = { w: el.clientWidth, h: el.clientHeight };
+  if (!view.w || !view.h) return;
+  const at = mapScreenAt(), area = el.getBoundingClientRect(), buttons = [];
+  ['.fab', '.locate-fab', '.route-fab', '.daily-btn'].forEach(name => {
+    const button = el.querySelector(name), r = button && button.getBoundingClientRect();
+    if (r && r.width) buttons.push({ x: r.left - area.left, y: r.top - area.top, w: r.width, h: r.height });
+  });
+  mapFitWorker = mapFitWorker || startMapWorker(takeScreenFit);
+  if (!mapFitWorker) { planMapLayouts(); return; }
+  mapFitAgain = false;
+  mapFitSent = { spots: layer.spots, level: layer.level, x: at.x, y: at.y };
+  mapFitWorker.postMessage({ items: layer.spots.map(s => ({ x: at.x + s.x, y: at.y + s.y, w: s.w, h: s.h, at: s.at })), view, buttons });
+}
+
+// 층의 원점이 지도 화면의 어디에 있는지입니다.
+function mapScreenAt() { return map.getProjection().containerPointFromCoords(mapLayer.origin); }
+
+function takeScreenFit(moves) {
+  const sent = mapFitSent, layer = mapLayer; mapFitSent = null;
+  if (sent && layer.origin && layer.ready && sent.spots === layer.spots && sent.level === layer.level) {
+    const at = mapScreenAt();
+    if (at.x === sent.x && at.y === sent.y) { // 그사이 지도가 움직였으면 버립니다. 멈추면 다시 구합니다
+      const next = new Map(moves.map(m => { const s = sent.spots[m.i]; return [s.spot.key, { at: m.at, w: s.w, h: s.h }]; }));
+      sent.spots.forEach(s => { if (next.has(s.spot.key) || layer.moved.has(s.spot.key)) placeMapLabel(s, next.has(s.spot.key) ? next.get(s.spot.key).at : s.at); });
+      layer.moved = next;
+    }
+  }
+  if (mapFitAgain) fitToScreen();
+}
+
+// ── 누르기와 올리기 ──
+// 층은 누르기를 받지 않습니다. 지도가 알려 주는 위치로 판정하므로 지도를 끄는 동작을 막지 않고, 끌다가 손을 뗀 것은
+// 지도가 누른 것으로 알리지 않습니다. 상호명이 점보다 먼저이고, 점이 겹치면 가장 가까운 점을 고릅니다.
+function mapHit(point) {
+  const layer = mapLayer;
+  if (!layer || !layer.origin || !point) return null;
+  const at = mapScreenAt(), x = point.x - at.x, y = point.y - at.y;
+  for (let i = layer.spots.length - 1; i >= 0; i--) {
+    const s = layer.spots[i];
+    if (s.shown && x >= s.left && x < s.left + s.w && y >= s.top && y < s.top + s.h) {
+      return { spot: s, row: s.rows[Math.min(s.rows.length - 1, Math.floor((y - s.top) * s.rows.length / s.h))] };
+    }
+  }
+  let best = null, reach = MAP_DOT_REACH;
+  layer.spots.forEach(s => { const d = Math.hypot(s.x - x, s.y - y); if (d <= reach && (!best || d < reach)) { best = s; reach = d; } });
+  return best && { spot: best, row: best.rows.length === 1 ? best.rows[0] : null };
+}
+
+// 휴대폰에서는 지도가 손을 떼는 순간 누르기를 알리고, 브라우저가 같은 자리의 click 을 뒤이어 보냅니다. 그 click 이 방금 연
+// 화면의 바깥을 누른 것이 되어 화면이 닫히므로 한 번만 무시합니다. 새로 손을 대면 바로 풀립니다.
+function ignoreTapClick() {
+  const stop = e => { e.stopPropagation(); e.preventDefault(); done(); };
+  const done = () => { window.removeEventListener('click', stop, true); window.removeEventListener('touchstart', done, true); };
+  window.addEventListener('click', stop, true);
+  window.addEventListener('touchstart', done, true);
+  setTimeout(done, 500);
+  document.getElementById('search-results').style.display = 'none'; // 무시한 click 이 하던 일입니다
+}
+
+function tapMap(e) {
+  const hit = mapHit(e && e.point);
+  if (!hit) return;
+  if (isMobile) ignoreTapClick();
+  if (hit.row) openDetail(hit.row.c.id, null, hit.row.addrId);
+  else openMergedChooser(hit.spot.rows.map(r => ({ c: r.c, addr: { id: r.addrId, label: r.label } })));
+}
+
+// 점에 마우스를 올리면 상호명을 표시합니다. 손가락으로 쓰는 기기에서는 쓰지 않습니다.
+function hoverMap(e) {
+  if (isMobile) return;
+  const hit = mapHit(e && e.point);
+  if (!hit) { hoverMapSpot(null); return; }
+  const at = mapScreenAt(), s = hit.spot;
+  hoverMapSpot(s, Math.hypot(e.point.x - at.x - s.x, e.point.y - at.y - s.y) <= MAP_DOT_REACH);
+}
+// s 는 마우스가 놓인 자리(없으면 null), onDot 은 상호명이 아니라 점 위인지입니다.
+function hoverMapSpot(s, onDot) {
+  const layer = mapLayer;
+  if (!layer) return;
+  const tip = layer.tip, show = onDot ? s : null;
+  if (layer.pointer !== !!s) { layer.pointer = !!s; map.setCursor(s ? 'pointer' : ''); }
+  if (layer.over === show) return;
+  layer.over = show;
+  tip.style.display = show ? '' : 'none';
+  if (!show) return;
+  tip.textContent = '';
+  show.rows.forEach(r => tip.appendChild(mapRowEl(r, show.rows.length > 1)));
+  const above = mapScreenAt().y + show.y - show.h - 12 > 0;
+  tip.style.width = show.w + 'px'; tip.style.height = show.h + 'px';
+  tip.style.left = Math.round(show.x - show.w / 2) + 'px';
+  tip.style.top = Math.round(above ? show.y - show.h - 10 : show.y + 10) + 'px';
 }
 
 function toggleLabels() {

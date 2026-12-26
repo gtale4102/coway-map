@@ -3,7 +3,10 @@
  *
  * 흉내 내는 것
  *  - 화면 요소: index.html 의 태그를 읽어 만들고, onclick 같은 태그 안의 동작도 실행합니다. 배치와 그림은 다루지 않습니다.
- *  - 카카오 지도 · 구글 로그인: 화면이 부르는 기능만 있습니다. 좌표 변환과 로그인의 결과는 시험이 정합니다.
+ *  - 카카오 지도 · 구글 로그인: 화면이 부르는 기능만 있습니다. 좌표 변환과 로그인의 결과는 시험이 정합니다. 지도의 배율은
+ *    실제 카카오 지도의 수도권에서 잰 값입니다. 지도의 동작(누르기 등)은 mapFire 로 일으킵니다.
+ *  - 화면과 분리된 작업(Worker): 넘긴 코드를 실행합니다. 배치 계산은 오래 걸리므로 workers 를 켠 시험에서만 답합니다.
+ *  - 글자의 너비: 실제 브라우저에서 잰 비율로 어림합니다.
  *  - 시각과 타이머: 모의 기기의 시계를 씁니다.
  * 환경 변수 SCREEN_HTML 로 다른 화면 파일을 지정할 수 있습니다. 고객 정보와 키는 넣지 않습니다.
  */
@@ -152,6 +155,8 @@ class Screen {
       clipboard: null,            // 복사 기능. null 이면 없음, 'ok' 이면 됨, 'fail' 이면 실패
       execCopy: null,             // 이전 복사 방식. null 이면 없음, 아니면 true(됨) · false(실패)
       copied: null, savedAs: null, // 복사한 글자와 내려받은 파일의 이름
+      workers: false,             // 분리된 작업이 답하는지. false 이면 계산 중인 채로 남고, 'none' 이면 이 기능이 없는 브라우저입니다
+      works: [],                  // 분리된 작업에 맡긴 내용
       readTime: 10,               // 파일을 읽는 데 걸리는 시간(ms)
       toasts: [], prompts: 0, reloads: 0, errors: [], shown: [], holds: [], listeners: {}
     }, options);
@@ -166,7 +171,12 @@ class Screen {
     doc.documentElement = doc.body;
     parse(doc, bodyHtml, doc.body);
     doc.getElementById = id => doc.all().find(n => n.id === id) || null;
-    doc.createElement = tag => new Element(doc, tag);
+    doc.createElement = tag => {
+      const el = new Element(doc, tag);
+      if (tag === 'canvas') el.getContext = () => ({ font: '', measureText(text) { const px = Number(/(\d+)px/.exec(this.font)[1]); return { width: [...String(text)].reduce((n, c) => n + px * (c > '\u007f' ? 0.92 : 0.5), 0) }; } });
+      return el;
+    };
+    doc.createElementNS = (ns, tag) => new Element(doc, tag);
     doc.onSave = name => { me.savedAs = name; };
     Object.defineProperty(doc, 'execCommand', { get: () => me.execCopy === null ? undefined : () => { if (me.execCopy) me.copied = doc.selected.value; return me.execCopy; } });
     const guard = f => (...a) => { if (me.dead) return; try { return f(...a); } catch (e) { me.errors.push(String(e && e.stack || e)); } };
@@ -180,15 +190,28 @@ class Screen {
     class Pin extends Drawn { constructor(o) { super(o); this.pin = true; } }
     this.pins = new Set(); this.mapEvents = [];
     const point = (x, y) => ({ x, y });
+    // 카카오 좌표는 위도 · 경도 1도의 길이이고, 단계가 1 늘면 픽셀 거리가 절반이 됩니다.
+    const EAST = 220600, NORTH = 277860, hear = new Map(), overlays = new Set();
+    const fire = (m, k, e) => ((hear.get(m) || {})[k] || []).forEach(f => guard(f)(e));
+    this.mapFire = (k, e) => fire(me.run('map'), k, e);
+    const redraw = m => overlays.forEach(o => { if (o.on === m) o.draw(); });
     const maps = {
       load: f => { timer(f, 0); },
-      LatLng: class { constructor(a, b) { this.a = a; this.b = b; } getLat() { return this.a; } getLng() { return this.b; } },
+      LatLng: class { constructor(a, b) { this.a = a; this.b = b; } getLat() { return this.a; } getLng() { return this.b; } toCoords() { return { getX: () => this.b * EAST, getY: () => this.a * NORTH }; } },
       LatLngBounds: class { extend() {} isEmpty() { return false; } }, Size: class {}, Point: class { constructor(x, y) { this.x = x; this.y = y; } }, MarkerImage: class { constructor(src) { this.src = src; } },
-      Map: class { constructor(el) { while (el.childElementCount < 2) el.appendChild(new Element(doc, 'div')); this.level = 5; } getLevel() { return this.level; } setLevel(v) { this.level = v; } setCenter(p) { this.center = p; } setBounds() {} getCenter() { return this.center; } relayout() {}
-        getProjection() { return { pointFromCoords: p => point(p.b * 1000, -p.a * 1000), coordsFromPoint: p => new maps.LatLng(-p.y / 1000, p.x / 1000), containerPointFromCoords: p => point(p.b, p.a) }; } },
+      Map: class {
+        constructor(el, o) { this.el = el; while (el.childElementCount < 2) el.appendChild(new Element(doc, 'div')); this.panel = el.appendChild(new Element(doc, 'div')); this.level = o.level; this.center = o.center; }
+        getLevel() { return this.level; } setLevel(v) { if (v === this.level) return; this.level = v; redraw(this); fire(this, 'zoom_changed'); fire(this, 'idle'); }
+        setCenter(p) { this.center = p; redraw(this); fire(this, 'center_changed'); fire(this, 'idle'); } getCenter() { return this.center; } setBounds() {} relayout() {} setCursor(v) { this.cursor = v; }
+        getProjection() {
+          const k = 3.2 / 2 ** this.level, at = p => point(p.b * EAST * k, -p.a * NORTH * k);
+          return { pointFromCoords: at, coordsFromPoint: p => new maps.LatLng(-p.y / NORTH / k, p.x / EAST / k), containerPointFromCoords: p => { const a = at(p), c = at(this.center); return point(a.x - c.x + (this.el.clientWidth || 0) / 2, a.y - c.y + (this.el.clientHeight || 0) / 2); } };
+        }
+      },
+      AbstractOverlay: class { setMap(m) { if (this.on) { overlays.delete(this); this.onRemove(); } this.on = m; if (m) { overlays.add(this); this.onAdd(); this.draw(); } } getPanels() { return { overlayLayer: this.on.panel }; } getProjection() { return this.on.getProjection(); } },
       MarkerClusterer: class { addMarkers(ms) { ms.forEach(m => { if (m.pin) me.pins.add(m); }); } clear() { me.pins.clear(); } },
       Marker: Pin, CustomOverlay: Drawn, Polyline: Drawn, Circle: Drawn,
-      event: { addListener() {}, trigger: (m, k) => me.mapEvents.push(k) },
+      event: { addListener(m, k, f) { if (!hear.has(m)) hear.set(m, {}); const on = hear.get(m); (on[k] = on[k] || []).push(f); }, trigger: (m, k) => { me.mapEvents.push(k); fire(m, k); } },
       services: { Status: { OK: 'OK' }, Geocoder: class { addressSearch(a, f) {
         me.geocoded = (me.geocoded || []).concat(a);
         Promise.resolve(me.geo(a)).then(g => { if (!me.dead) f(g ? [{ y: String(g.lat), x: String(g.lng) }] : [], g ? 'OK' : 'ZERO_RESULT'); });
@@ -199,12 +222,30 @@ class Screen {
     const google = { accounts: { id: { initialize: o => { credential = o.callback; }, renderButton() {}, prompt: signIn, disableAutoSelect() {} } } };
     this.credential = r => credential(r);
 
+    const codes = [];
+    class MockWorker {
+      constructor(url) { this.code = codes[Number(url.slice(5))]; }
+      postMessage(data) {
+        const work = copy(data); me.works.push(work);
+        if (!me.workers) return;
+        timer(() => {
+          if (this.stopped) return;
+          // 화면의 값은 볼 수 없습니다. 계산이 많아 vm 보다 빠른 방법으로 실행합니다.
+          this.work = this.work || new Function('postMessage', 'var onmessage;' + this.code + '\nreturn onmessage;')(v => { this.answer = v; });
+          this.work({ data: work }); const answer = copy(this.answer);
+          timer(() => { if (!this.stopped) this.onmessage({ data: answer }); }, 1);
+        }, 1);
+      }
+      terminate() { this.stopped = true; }
+    }
+
     const store = this.device.storeFor(this);
     const box = this.box = {
       document: doc, localStorage: store, kakao: { maps }, google,
       console: { log() {}, warn() {}, info() {}, error: (...a) => me.errors.push(a.map(x => String(x && x.stack || x)).join(' ')) },
       setTimeout: timer, clearTimeout: id => clock.clear(id), setInterval: setEvery, clearInterval: id => { clock.clear(every.get(id)); every.delete(id); }, requestAnimationFrame: f => timer(f, 16),
-      Date: MockDate, AbortController, atob, btoa, URL: { createObjectURL: b => { me.download = b; return 'blob:'; }, revokeObjectURL() {} }, Blob: class { constructor(p) { this.text = p.join(''); } },
+      Date: MockDate, AbortController, atob, btoa, URL: { createObjectURL: b => { if (b.type === 'text/javascript') { codes.push(b.text); return 'blob:' + (codes.length - 1); } me.download = b; return 'blob:'; }, revokeObjectURL() {} }, Blob: class { constructor(p, o) { this.text = p.join(''); this.type = o && o.type || ''; } },
+      Worker: this.workers === 'none' ? undefined : MockWorker, getComputedStyle: () => ({ fontFamily: 'sans-serif' }),
       navigator: { get clipboard() { return me.clipboard === null ? undefined : { writeText: async t => { if (me.clipboard !== 'ok') throw new Error('복사 거부'); me.copied = t; } }; }, locks: this.device.hasLocks ? this.device.locksFor(this) : undefined, userAgent: 'Mozilla/5.0 (Windows NT 10.0)', vibrate() {} },
       location: { href: 'https://example.com/', reload: () => { me.reloads++; } }, history: { pushState() {}, back() {} },
       innerWidth: 400, innerHeight: 800, addEventListener: (k, f) => { (me.listeners[k] = me.listeners[k] || []).push(f); }, removeEventListener() {}, open() {}, print() {},
@@ -257,6 +298,8 @@ class Screen {
   customer(id) { const d = this.data; return d.customers.find(c => c.id === id) || d.trash.find(c => c.id === id) || null; }
   status() { const el = this.$('save-status'); return el.style.display === 'none' ? '' : el.textContent; }
   back() { return this.run('closeTopmostLayer()'); }
+  // 지도에 표시된 점입니다.
+  dots() { return this.doc.querySelectorAll('.map-dot'); }
   // 태그 안의 onclick 이 이 글인 요소를 누릅니다.
   tap(code, within) { const el = (within ? this.$(within) : this.doc).all().find(n => n.attrs.onclick === code); if (!el) throw new Error('누를 것이 없음: ' + code); el.click(); }
 }

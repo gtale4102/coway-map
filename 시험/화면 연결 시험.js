@@ -1111,7 +1111,7 @@ const tests = {
     check('찾은 곳이 있음', found.length >= 4, found); same('순번과 정해진 색상뿐', [...new Set(found)].sort(), ['col', 'i']);
   },
   '25. 버전': async () => {
-    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v7.10');
+    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v7.20');
   },
   '26. 고객사명이 자바스크립트의 정해진 이름과 같음': async () => {
     const names = ['constructor', '일반1', '__proto__', 'constructor', 'toString', '일반2'], all = names.map((_, i) => 'c' + (i + 1));

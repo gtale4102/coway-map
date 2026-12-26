@@ -6,6 +6,7 @@
  *  - 카카오 지도 · 구글 로그인: 화면이 부르는 기능만 있습니다. 좌표 변환과 로그인의 결과는 시험이 정합니다. 지도의 배율은
  *    실제 카카오 지도의 수도권에서 잰 값입니다. 지도의 동작(누르기 등)은 mapFire 로 일으킵니다.
  *  - 화면과 분리된 작업(Worker): 넘긴 코드를 실행합니다. 배치 계산은 오래 걸리므로 workers 를 켠 시험에서만 답합니다.
+ *  - 길찾기: navi 를 정한 시험에서만 답합니다. 정하지 않으면 연결되지 않은 것과 같습니다. 실제 서버에는 요청하지 않습니다.
  *  - 글자의 너비: 실제 브라우저에서 잰 비율로 어림합니다.
  *  - 시각과 타이머: 모의 기기의 시계를 씁니다.
  * 환경 변수 SCREEN_HTML 로 다른 화면 파일을 지정할 수 있습니다. 고객 정보와 키는 넣지 않습니다.
@@ -151,6 +152,8 @@ class Screen {
       net: null,                  // 모의 기기의 net 과 같습니다. 로그인 확인(ping)에는 pingNet 을 씁니다
       pingNet: null,
       geo: address => ({ lat: 36, lng: 128 }), // 주소 글자 → 좌표. null 이면 구하지 못함, Promise 이면 기다립니다
+      navi: null,                 // 길찾기의 응답. (출발지, 도착지) → 응답 본문이며 Promise 이면 기다립니다
+      naviCalls: [],              // 길찾기를 요청한 [출발지, 도착지]
       confirm: true,
       clipboard: null,            // 복사 기능. null 이면 없음, 'ok' 이면 됨, 'fail' 이면 실패
       execCopy: null,             // 이전 복사 방식. null 이면 없음, 아니면 true(됨) · false(실패)
@@ -250,7 +253,7 @@ class Screen {
       location: { href: 'https://example.com/', reload: () => { me.reloads++; } }, history: { pushState() {}, back() {} },
       innerWidth: 400, innerHeight: 800, addEventListener: (k, f) => { (me.listeners[k] = me.listeners[k] || []).push(f); }, removeEventListener() {}, open() {}, print() {},
       confirm: text => { me.shown.push(text); return me.confirm; }, alert() {},
-      fetch: (url, o) => me.fetch(o),
+      fetch: (url, o) => url.startsWith('https://apis-navi.kakaomobility.com/') ? me.directions(url) : me.fetch(o),
       FileReader: class { readAsText(f) { this.read(f); } readAsArrayBuffer(f) { this.read(f); } read(f) { timer(() => { if (f.broken) this.onerror({}); else this.onload({ target: { result: f.text } }); }, me.readTime); } },
       // 엑셀 파일은 { 시트 이름: [행] } 을 그대로 넘깁니다.
       XLSX: { read: book => { if (!book || typeof book !== 'object') throw new Error('엑셀 파일이 아닙니다'); return { SheetNames: Object.keys(book), Sheets: book }; }, utils: { sheet_to_json: rows => copy(rows) } }
@@ -265,6 +268,13 @@ class Screen {
   }
   // 토큰은 화면이 읽을 수 있는 모양으로 만들고, 서버에는 그 안의 계정으로 전합니다.
   signIn(email) { return this.credential({ credential: jwt(email, Math.floor(this.world.clock.now() / 1000) + this.tokenLife) }); }
+  async directions(url) {
+    const q = new URL(url).searchParams, at = k => { const [lng, lat] = q.get(k).split(',').map(Number); return { lat, lng }; }, call = [at('origin'), at('destination')];
+    this.naviCalls.push(call);
+    if (!this.navi) throw new Error('network');
+    const body = copy(await this.navi(...call));
+    return { ok: true, status: 200, json: async () => body };
+  }
   async fetch(o) {
     if (this.dead) return new Promise(() => {});
     const w = this.world, body = JSON.parse(o.body), token = body.idToken; delete body.idToken;

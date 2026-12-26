@@ -575,6 +575,7 @@
   }
   .map-label i { display: inline-block; width: 7px; height: 7px; border-radius: 4px; margin-right: 3px; }
   .map-tip { box-shadow: 0 1px 6px rgba(0,0,0,0.35); }
+  .map-label.picked { z-index: 1; box-shadow: 0 0 0 2px var(--accent); }
 
   .my-location-dot {
     width: 16px; height: 16px; border-radius: 50%;
@@ -613,6 +614,9 @@
     padding: 8px;
     flex: 1;
   }
+  /* 추가 단추 아래의 내용입니다. 길면 이 안에서 스크롤하고, 아래의 단추 둘은 언제나 보입니다 */
+  .route-body { flex: 1; min-height: 0; overflow-y: auto; }
+  #route-stops { flex: none; overflow: visible; }
   .route-stop-row {
     display: flex; align-items: center; gap: 8px;
     padding: 6px 4px;
@@ -662,12 +666,32 @@
     border-top: 1px solid var(--border);
     flex-shrink: 0;
   }
-  #route-history {
-    max-height: 110px;
-    overflow-y: auto;
-    flex-shrink: 0;
-    border-top: 1px solid var(--border);
+  #route-history { border-top: 1px solid var(--border); }
+  #route-nearby { padding: 0 8px; border-top: 1px solid var(--border); }
+  .route-list-title { font-size: 11px; color: var(--text2); margin: 8px 0 4px; font-weight: 600; }
+  .route-far { font-size: 12px; color: var(--text2); white-space: nowrap; }
+  .route-via-btn, .route-detail-btn {
+    background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    color: var(--text); padding: 7px 10px; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; flex-shrink: 0;
   }
+  .route-via-btn { border-color: var(--accent); color: var(--accent); }
+
+  /* 경로가 표시된 동안 점이나 상호명을 누르면 여는 작은 창. 지도 단추와 PC 의 동선 짜기 창을 가리지 않는 자리입니다 */
+  .route-spot {
+    position: absolute; z-index: 49;
+    left: 10px; right: 78px; bottom: 130px;
+    max-height: min(210px, calc(100% - 140px));
+    display: flex; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+  }
+  .route-spot .route-panel-close { position: absolute; top: 0; right: 0; padding: 10px 14px; z-index: 1; }
+  #route-spot-list { overflow-y: auto; padding: 4px 12px; }
+  .route-spot-row { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .route-spot-row:last-child { border-bottom: none; }
+  .route-spot-name { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; padding-right: 30px; }
+  .route-spot-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .route-spot-foot .route-far { flex: 1; }
 
   /* 경로 버튼 */
   .route-fab {
@@ -735,6 +759,7 @@
       width: 380px;
       max-width: calc(100vw - 32px);
     }
+    .route-spot { left: 412px; bottom: 16px; max-width: 380px; max-height: min(260px, calc(100% - 32px)); }
     .bottom-sheet {
       left: 50%;
       right: auto;
@@ -893,6 +918,12 @@
     <button class="route-fab" onclick="toggleRoutePanel()" title="동선 짜기">🗺️</button>
     <button class="daily-btn" onclick="openSheet('daily-sheet')">📋 컨택 기록</button>
 
+    <!-- 경로가 표시된 동안 누른 고객사의 작은 창 -->
+    <div class="route-spot" id="route-spot" style="display:none;">
+      <button class="route-panel-close" onclick="closeRouteSpot()">✕</button>
+      <div id="route-spot-list"></div>
+    </div>
+
     <!-- ROUTE PANEL -->
     <div class="route-panel" id="route-panel" style="top:54px;">
       <div class="route-panel-header">
@@ -916,18 +947,21 @@
         </div>
         <div id="origin-label" style="font-size:12px; color:var(--success); margin-top:4px;">현재 위치 사용</div>
       </div>
-      <div class="route-stops" id="route-stops"></div>
-      <button class="route-add-btn" onclick="openRouteAddPicker()">+ 경유지 / 목적지 추가</button>
-      <div class="route-summary" id="route-summary" style="display:none;"></div>
-      <div id="route-history" style="padding:0 8px;"></div>
+      <button class="route-add-btn" id="route-add-btn" onclick="openRouteAddPicker()">+ 경유지 / 목적지 추가</button>
+      <div class="route-body">
+        <div class="route-stops" id="route-stops"></div>
+        <div class="route-summary" id="route-summary" style="display:none;"></div>
+        <div id="route-nearby" style="display:none;"></div>
+        <div id="route-history" style="padding:0 8px;"></div>
+      </div>
       <div class="route-actions">
         <button class="action-btn secondary" style="flex:1; padding:8px; font-size:12px;" onclick="clearRoute()">초기화</button>
         <button class="action-btn primary" style="flex:2; padding:8px; font-size:12px;" onclick="calcRoute()">경로 계산</button>
       </div>
     </div>
 
-    <!-- ROUTE ADD PICKER -->
-    <div class="route-panel" id="route-picker" style="top:auto; bottom:10px; max-height:50vh;">
+    <!-- ROUTE ADD PICKER - 위치는 열 때 추가 단추의 아래로 정합니다(openRouteAddPicker) -->
+    <div class="route-panel" id="route-picker" style="bottom:auto; max-height:50vh;">
       <div class="route-panel-header">
         <div class="route-panel-title">경유지/목적지 추가</div>
         <button class="route-panel-close" onclick="closeRoutePicker()">✕</button>
@@ -1084,7 +1118,8 @@
   <div class="sheet-handle"></div>
   <div class="sheet-header">
     <!-- v7.10 · 2026-12-26 · 중간 변화 · 지도 표시를 묶음 핀에서 점 · 연결선 · 상호명으로 변경(자료와 저장 방식은 그대로) -->
-    <div class="sheet-title">설정 <span style="font-size:11px; color:var(--text2); font-weight:400;">v7.10</span></div>
+    <!-- v7.20 · 2026-12-26 · 중간 변화 · 경로가 표시된 동안의 지도 표시와 작은 창, 경로 주변 고객사 목록과 경유 추가 기능 추가(자료와 저장 방식은 그대로) -->
+    <div class="sheet-title">설정 <span style="font-size:11px; color:var(--text2); font-weight:400;">v7.20</span></div>
     <button class="sheet-close" onclick="closeAllSheets()">✕</button>
   </div>
   <div class="sheet-body">
@@ -4825,6 +4860,14 @@ function mapHash(text) {
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
 
+// 한 자리의 고객사 한 줄에 표시할 글자를 정합니다.
+function nameMapRow(r) {
+  const labels = r.places.map(a => a.label).filter(Boolean);
+  r.label = r.places.length > 2 ? r.places.length + '곳' : labels.join(' · ');
+  r.text = r.c.name + (r.places.length > 2 ? ' · ' + r.label : r.label ? ' (' + r.label + ')' : '');
+  r.addrId = r.places.length === 1 ? r.places[0].id || null : null;
+}
+
 // 담당자 보기 하나의 자리 목록입니다. 분류와 검색으로 고른 것은 반영하지 않습니다(같은 배치에서 줄만 감춥니다).
 // 자리: { key 보관에 쓰는 번호, lat, lng, u · v 카카오 좌표, rows: [{ c, text, label, addrId }], w, h, mark 위치와 크기의 지문 }
 function mapModelOf(view) {
@@ -4856,12 +4899,7 @@ function mapModelOf(view) {
     }
   });
   const parts = spots.map(s => {
-    s.rows.forEach(r => {
-      const labels = r.places.map(a => a.label).filter(Boolean);
-      r.label = r.places.length > 2 ? r.places.length + '곳' : labels.join(' · ');
-      r.text = r.c.name + (r.places.length > 2 ? ' · ' + r.label : r.label ? ' (' + r.label + ')' : '');
-      r.addrId = r.places.length === 1 ? r.places[0].id || null : null;
-    });
+    s.rows.forEach(nameMapRow);
     Object.assign(s, mapBoxSize(s.rows));
     s.mark = mapHash([s.lat, s.lng, s.w, s.h].join('|'));
     return [s.key, s.mark].concat(s.rows.map(r => r.text)).join('|');
@@ -5072,11 +5110,20 @@ function renderAllMarkers() {
   hoverMapSpot(null);
   if (layer.view !== ownerFilter) layer.moved = new Map();
   layer.spots = []; layer.level = null; layer.view = ownerFilter;
-  layer.origin = model.spots.length ? new kakao.maps.LatLng(model.spots[0].lat, model.spots[0].lng) : null;
+  const views = [];
   model.spots.forEach((spot, i) => {
     try {
       const rows = spot.rows.filter(r => mapRowShown(r.c));
-      if (!rows.length) return;
+      if (rows.length) views.push({ spot, i, rows });
+    } catch (err) {
+      console.error('marker render error for', spot.key, err);
+    }
+  });
+  if (routeView) addRouteStopSpots(views); // 경유지와 목적지는 고른 조건과 관계없이 표시합니다
+  layer.first = model.spots[0] || (views.length ? views[0].spot : null);
+  layer.origin = layer.first ? new kakao.maps.LatLng(layer.first.lat, layer.first.lng) : null;
+  views.forEach(({ spot, i, rows }) => {
+    try {
       const color = getCategoryColor(rows[0].c.category), ink = mapInk(color), size = mapBoxSize(rows), s = { spot, i, rows, ink, w: size.w, h: size.h };
       s.casing = svgNode('path', { stroke: '#fff', 'stroke-width': 4, 'stroke-opacity': 0.9 }, layer.casings);
       s.line = svgNode('path', { stroke: ink, 'stroke-width': 1.6 }, layer.lines);
@@ -5091,13 +5138,16 @@ function renderAllMarkers() {
       s.box.style.width = s.w + 'px'; s.box.style.height = s.h + 'px';
       rows.forEach(r => s.box.appendChild(mapRowEl(r, rows.length > 1)));
       layer.boxes.appendChild(s.box);
+      if (routeView) markRouteSpot(s);
       layer.spots.push(s);
     } catch (err) {
       console.error('marker render error for', spot.key, err);
     }
   });
+  if (routeView) layer.spots.forEach(s => { if (s.role !== 'far') layer.dots.appendChild(s.dot); }); // 흐린 점보다 위에 표시합니다
   placeMapLayer(true);
   fitToScreen();
+  if (routeView) { renderRouteNearby(); renderRouteSpot(); }
 }
 
 // 층을 제자리에 두고, 지도 단계나 자료가 바뀌었으면 점과 상호명의 위치를 다시 놓습니다. 지도를 옮기는 동안 계속 불립니다.
@@ -5111,16 +5161,25 @@ function placeMapLayer(keep) {
   layer.level = level;
   if (!keep) layer.moved = new Map();
   hoverMapSpot(null);
-  const model = mapModelOf(ownerFilter), points = mapPoints(model, level), at = showLabels ? mapLayoutAt(model, level) : null;
+  const model = mapModelOf(ownerFilter), points = mapPoints(model, level), at = showLabels && !routeView ? mapLayoutAt(model, level) : null;
   layer.ready = !!at;
   layer.spots.forEach(s => {
-    s.x = points[s.i].x; s.y = points[s.i].y;
-    s.dot.setAttribute('transform', `translate(${s.x.toFixed(1)} ${s.y.toFixed(1)})`);
+    const p = points[s.i] || mapPointAt(s.spot, level); // 고른 조건에 없는 경유지는 자리 목록에 없습니다
+    s.x = p.x; s.y = p.y;
+    s.dot.setAttribute('transform', `translate(${s.x.toFixed(1)} ${s.y.toFixed(1)})` + (s.scale ? ` scale(${s.scale})` : ''));
+    if (routeView) return;
     s.at = at && at[s.i] ? shrinkMapBox(at[s.i], s.spot, s) : null;
     const moved = layer.moved.get(s.spot.key);
     placeMapLabel(s, at && moved && moved.w === s.w && moved.h === s.h ? moved.at : s.at);
   });
+  if (routeView) placeRouteLabels();
   planMapLayouts();
+}
+
+// 카카오 좌표를 층의 픽셀 좌표로 바꿉니다. mapPoints 와 같은 기준입니다.
+function mapPointAt(p, level) {
+  const k = MAP_PX / Math.pow(2, level), o = mapLayer.first;
+  return { x: (p.u - o.u) * k, y: (p.v - o.v) * k };
 }
 
 // 줄이 감춰져 상자가 작아지면 점에 가까운 변을 그대로 두고, 선의 끝을 작아진 상자에 맞춥니다.
@@ -5150,20 +5209,28 @@ function placeMapLabel(s, at) {
 // 지도가 멈추면 화면 끝에서 잘리거나 단추에 가려진 상호명을 옮깁니다. 언제나 보관한 배치에서 다시 구하고 보관하지 않습니다.
 function fitToScreen() {
   const layer = mapLayer;
+  if (routeView) { placeRouteLabels(); return; }
   if (!mapWorkerOk || !layer || !layer.origin || !layer.ready) return;
   if (mapFitSent) { mapFitAgain = true; return; }
   const el = document.getElementById('map'), view = { w: el.clientWidth, h: el.clientHeight };
   if (!view.w || !view.h) return;
-  const at = mapScreenAt(), area = el.getBoundingClientRect(), buttons = [];
-  ['.fab', '.locate-fab', '.route-fab', '.daily-btn'].forEach(name => {
-    const button = el.querySelector(name), r = button && button.getBoundingClientRect();
-    if (r && r.width) buttons.push({ x: r.left - area.left, y: r.top - area.top, w: r.width, h: r.height });
-  });
+  const at = mapScreenAt(), buttons = mapScreenRects(MAP_BUTTONS);
   mapFitWorker = mapFitWorker || startMapWorker(takeScreenFit);
   if (!mapFitWorker) { planMapLayouts(); return; }
   mapFitAgain = false;
   mapFitSent = { spots: layer.spots, level: layer.level, x: at.x, y: at.y };
   mapFitWorker.postMessage({ items: layer.spots.map(s => ({ x: at.x + s.x, y: at.y + s.y, w: s.w, h: s.h, at: s.at })), view, buttons });
+}
+
+const MAP_BUTTONS = ['.fab', '.locate-fab', '.route-fab', '.daily-btn'];
+// 지도 위에 있는 요소의 사각형입니다(지도 화면의 좌표). 감춰진 것은 제외합니다.
+function mapScreenRects(names) {
+  const el = document.getElementById('map'), area = el.getBoundingClientRect(), rects = [];
+  names.forEach(name => {
+    const found = el.querySelector(name), r = found && found.getBoundingClientRect();
+    if (r && r.width) rects.push({ x: r.left - area.left, y: r.top - area.top, w: r.width, h: r.height });
+  });
+  return rects;
 }
 
 // 층의 원점이 지도 화면의 어디에 있는지입니다.
@@ -5213,6 +5280,13 @@ function ignoreTapClick() {
 
 function tapMap(e) {
   const hit = mapHit(e && e.point);
+  // 경로가 표시된 동안에는 상세 화면 대신 작은 창을 먼저 엽니다. 직접 입력한 경유지는 고객사가 아니므로 빈 곳과 같습니다.
+  if (routeView) {
+    if (!hit || !hit.spot.rows.some(isRouteCustomer)) { closeRouteSpot(); return; }
+    if (isMobile) ignoreTapClick();
+    openRouteSpot(hit.spot);
+    return;
+  }
   if (!hit) return;
   if (isMobile) ignoreTapClick();
   if (hit.row) openDetail(hit.row.c.id, null, hit.row.addrId);
@@ -7172,6 +7246,8 @@ const SCREEN_LAYERS = [
   { id: 'color-picker', close: () => document.getElementById('color-picker').classList.remove('open') },
   { id: 'address-search-overlay', close: () => closeAddressSearch() },
   { id: 'route-picker', close: () => closeRoutePicker() },
+  // 경로가 표시된 동안의 작은 창도 입력하는 창이 아닙니다. 자료가 바뀌면 번호로 다시 찾아 표시합니다(renderRouteSpot).
+  { id: 'route-spot', close: () => closeRouteSpot(), panel: true },
   // 이동 경로 패널은 지도 위에 계속 열어 두고 쓰므로, 화면의 자료를 바꾸는 것을 막지 않습니다.
   { id: 'route-panel', close: () => toggleRoutePanel(), panel: true },
   // 바텀시트 (각 시트 고유의 복귀 로직 사용 - 예: 상세->목록, 폼->상세 등)
@@ -9165,6 +9241,8 @@ let routeMarkers = [];
 let routeTimeOverlays = [];
 let routeSegmentTimes = [];
 let customOrigin = null; // null = 현위치 사용
+let routeJob = null;     // 계산하는 동안에만 있습니다. 새로 계산하거나 경로를 지우면 바뀌고, 이전 계산의 결과는 버립니다
+let routeView = null;    // 경로가 표시된 동안에만 있습니다(showRouteOnMap)
 
 function resetOriginButtons() {
   document.getElementById('origin-gps-btn').className = 'quick-log-btn';
@@ -9278,14 +9356,25 @@ function toggleRoutePanel() {
       gpsBtn.style.cursor = 'pointer';
       gpsBtn.title = '';
     }
+    if (!isWideScreen()) closeRouteSpot(); // 휴대폰에서는 이 창이 지도를 모두 덮습니다
   }
+  if (routeView) placeRouteLabels(); // PC 에서는 상호명이 이 창을 피합니다
 }
+
+// 동선 짜기 창이 지도의 왼쪽에만 표시되는 너비인지입니다. 모양(@media)과 같은 기준입니다.
+function isWideScreen() { return window.innerWidth >= 700; }
 
 function openRouteAddPicker() {
   document.getElementById('route-picker-search').value = '';
   setRoutePickerTab('customer');
   renderRoutePicker();
-  document.getElementById('route-picker').classList.add('open');
+  // 추가 단추의 바로 아래에 엽니다. 출발지 입력란이 열려 있으면 단추의 위치가 달라지므로 열 때마다 잽니다.
+  const picker = document.getElementById('route-picker'), area = document.getElementById('map').getBoundingClientRect();
+  const under = Math.round(document.getElementById('route-add-btn').getBoundingClientRect().bottom - area.top) + 4;
+  const top = Math.max(10, Math.min(under, Math.round(area.height) - 230)); // 화면이 낮으면 목록이 보일 만큼 올립니다
+  picker.style.top = top + 'px';
+  picker.style.maxHeight = `min(50vh, calc(100% - ${top + 10}px))`;
+  picker.classList.add('open');
   pushNavGuard();
 }
 
@@ -9305,17 +9394,18 @@ async function addRouteStopFromAddress() {
   const name = document.getElementById('route-picker-name').value.trim();
   const addr = document.getElementById('route-picker-address').value.trim();
   if (!addr) { showToast('주소를 검색해주세요'); return; }
+  if (isRouteBusy()) return;
 
   showToast('주소 변환 중...');
   const geo = await geocodeAddress(addr);
   if (!geo) { showToast('주소를 찾을 수 없습니다'); return; }
+  if (isRouteBusy()) return; // 주소를 변환하는 동안 계산을 시작한 경우입니다
 
   const displayName = name || addr;
   const stopKey = 'custom_' + Date.now();
   routeStops.push({ id: stopKey, stopKey, name: displayName, lat: geo.lat, lng: geo.lng });
   closeRoutePicker();
-  renderRouteStops();
-  clearRouteLines();
+  clearRouteView();
 }
 
 function closeRoutePicker() {
@@ -9395,6 +9485,7 @@ function toggleRouteCompany(el) {
 }
 
 function addRouteStop(custId, addrIdx, lat, lng, displayName) {
+  if (isRouteBusy()) return;
   const stopKey = custId + '_' + addrIdx;
   if (routeStops.find(r => r.stopKey === stopKey)) {
     showToast('이미 추가된 위치입니다');
@@ -9402,16 +9493,15 @@ function addRouteStop(custId, addrIdx, lat, lng, displayName) {
   }
   routeStops.push({ id: custId, stopKey, name: displayName, lat: parseFloat(lat), lng: parseFloat(lng) });
   closeRoutePicker();
-  renderRouteStops();
-  clearRouteLines();
+  clearRouteView();
 }
 
+// 경로가 표시된 동안에는 제외한 뒤 바로 다시 계산하고, 남은 곳이 없으면 경로를 지웁니다.
 function removeRouteStop(idx) {
+  if (isRouteBusy()) return;
   routeStops.splice(idx, 1);
-  renderRouteStops();
-  clearRouteLines();
-  routeSegmentTimes = [];
-  document.getElementById('route-summary').style.display = 'none';
+  if (routeView && routeStops.length) recalcRoute();
+  else clearRouteView();
 }
 
 function moveRouteStop(idx, dir) {
@@ -9420,10 +9510,7 @@ function moveRouteStop(idx, dir) {
   const tmp = routeStops[idx];
   routeStops[idx] = routeStops[newIdx];
   routeStops[newIdx] = tmp;
-  renderRouteStops();
-  clearRouteLines();
-  routeSegmentTimes = [];
-  document.getElementById('route-summary').style.display = 'none';
+  clearRouteView();
 }
 
 function renderRouteStops() {
@@ -9447,20 +9534,32 @@ function renderRouteStops() {
   }).join('');
 
   setupDragReorder('route-stops', '.route-stop-row', () => routeStops, (newArr) => {
+    if (newArr.every((s, i) => s === routeStops[i])) return; // 길게 누르기만 하고 순서는 바꾸지 않은 경우입니다
     routeStops = newArr;
-    clearRouteLines();
-    routeSegmentTimes = [];
-    document.getElementById('route-summary').style.display = 'none';
-    renderRouteStops();
+    clearRouteView();
   });
 }
 
 function clearRoute() {
   routeStops = [];
-  routeSegmentTimes = [];
+  clearRouteView();
+}
+
+// 표시된 경로와 계산 중인 경로를 없애고 지도의 표시를 평소대로 되돌립니다. 경유지 목록은 그대로 둡니다.
+function clearRouteView() {
+  const shown = !!routeView;
+  routeJob = null;
+  closeRouteSpot();
+  routeView = null;
   clearRouteLines();
-  renderRouteStops();
+  routeSegmentTimes = [];
   document.getElementById('route-summary').style.display = 'none';
+  renderRouteStops();
+  renderRouteNearby();
+  if (shown && mapLayer) {
+    mapLayer.moved = new Map(); // 경로를 표시하기 전의 화면에 맞춘 것입니다
+    renderAllMarkers();
+  }
 }
 
 function clearRouteLines() {
@@ -9472,6 +9571,14 @@ function clearRouteLines() {
   routeTimeOverlays = [];
 }
 
+// 계산하는 동안에는 경유지의 추가와 제외를 받지 않습니다.
+function isRouteBusy() {
+  if (!routeJob) return false;
+  showToast('경로를 계산하는 중입니다');
+  return true;
+}
+
+// 새 경로를 그릴 때까지 이전 경로의 표시를 유지합니다.
 async function calcRoute() {
   if (routeStops.length < 1) { showToast('목적지를 1곳 이상 추가하세요'); return; }
 
@@ -9481,19 +9588,38 @@ async function calcRoute() {
   }
 
   showToast('경로 계산 중...');
-  clearRouteLines();
-  routeSegmentTimes = [];
-
   saveCurrentRouteToHistory();
 
-  if (customOrigin) {
-    await drawRouteFromOrigin(customOrigin);
-  } else {
-    navigator.geolocation.getCurrentPosition(async (pos) => {
-      await drawRouteFromOrigin({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-    }, async () => {
-      await drawRouteFromOrigin(routeStops[0]);
-    }, { enableHighAccuracy: true, timeout: 5000 });
+  const job = routeJob = {}, chosen = customOrigin;
+  try {
+    const at = chosen || await currentRouteOrigin();
+    if (routeJob === job) await drawRouteFromOrigin({ lat: at.lat, lng: at.lng, chosen: !!chosen }, job);
+  } finally {
+    if (routeJob === job) routeJob = null;
+  }
+}
+
+// 현재 위치입니다. 구하지 못하면 첫 경유지로 대신합니다.
+function currentRouteOrigin() {
+  const first = routeStops[0];
+  return new Promise(resolve => {
+    navigator.geolocation.getCurrentPosition(
+      pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      () => resolve(first),
+      { enableHighAccuracy: true, timeout: 5000 });
+  });
+}
+
+// 경유지를 추가하거나 제외한 뒤 다시 계산합니다. 출발지는 앞 계산의 좌표를 그대로 쓰고, 최근 경로에는 저장하지 않습니다.
+async function recalcRoute() {
+  const job = routeJob = {}, before = routeView;
+  showToast('경로 계산 중...');
+  routeSegmentTimes = [];
+  renderRouteStops();
+  try {
+    await drawRouteFromOrigin(before.from, job, before);
+  } finally {
+    if (routeJob === job) routeJob = null;
   }
 }
 
@@ -9557,92 +9683,79 @@ async function loadRouteFromHistory(id) {
     document.getElementById('origin-label').style.color = 'var(--success)';
   }
 
-  renderRouteStops();
-  clearRouteLines();
+  if (!routeStops.length || (!customOrigin && !isMobile)) clearRouteView(); // 계산할 수 없는 경로입니다
   routeSegmentTimes = [];
+  renderRouteStops();
 
   await calcRoute();
 }
 
-async function drawRouteFromOrigin(origin) {
+// 구간을 모두 계산한 뒤에 한 번에 그립니다. before 는 경유지를 추가하거나 제외하기 전의 경로이며, 있으면 차이를 함께 알립니다.
+async function drawRouteFromOrigin(origin, job, before) {
   const REST_KEY = '74494a174ed10a9a831c4ab1c92460a1';
-  let totalTime = 0;
-  let totalDist = 0;
-  let allPoints = [];
-  let corsError = false;
-  const stops = [origin, ...routeStops];
+  const goals = routeStops.slice(), stops = [origin, ...goals], legs = [];
 
   for (let i = 0; i < stops.length - 1; i++) {
     const from = stops[i];
     const to = stops[i+1];
-    const color = getSegmentColor(i);
+    let leg = null;
 
     try {
-      const url = `https://apis-navi.kakaomobility.com/v1/directions?origin=${from.lng},${from.lat}&destination=${to.lng},${to.lat}&summary=false`;
-      const res = await fetch(url, { headers: { 'Authorization': `KakaoAK ${REST_KEY}` } });
+      if ((i > 0 || origin.chosen) && sameMapSpot(from, to)) {
+        // 한 건물의 고객사를 이어서 들르는 구간입니다. 길찾기 서버는 5m 이내의 구간에 경로를 주지 않습니다.
+        leg = { points: [from], time: 0, dist: 0 };
+      } else {
+        const url = `https://apis-navi.kakaomobility.com/v1/directions?origin=${from.lng},${from.lat}&destination=${to.lng},${to.lat}&summary=false`;
+        const res = await fetch(url, { headers: { 'Authorization': `KakaoAK ${REST_KEY}` } });
 
-      if (!res.ok) throw new Error('API ' + res.status);
-      const data = await res.json();
+        if (!res.ok) throw new Error('API ' + res.status);
+        const data = await res.json();
 
-      if (data.routes && data.routes[0] && data.routes[0].result_code === 0) {
-        const route = data.routes[0];
-        const segDuration = route.summary.duration;
-        totalTime += segDuration;
-        totalDist += route.summary.distance;
-        routeSegmentTimes[i] = segDuration; // i번 구간 = stops[i]→stops[i+1]
-
-        // 경로 좌표
-        const points = [];
+        if (!data.routes || !data.routes[0] || data.routes[0].result_code !== 0) throw new Error('route fail');
+        const route = data.routes[0], points = [];
         route.sections.forEach(section => {
           section.roads.forEach(road => {
-            for (let j = 0; j < road.vertexes.length; j += 2) {
-              points.push(new kakao.maps.LatLng(road.vertexes[j+1], road.vertexes[j]));
-            }
+            for (let j = 0; j < road.vertexes.length; j += 2) points.push({ lat: road.vertexes[j+1], lng: road.vertexes[j] });
           });
         });
-
-        const polyline = new kakao.maps.Polyline({
-          path: points, strokeWeight: 5,
-          strokeColor: color, strokeOpacity: 0.85, strokeStyle: 'solid'
-        });
-        polyline.setMap(map);
-        routePolylines.push(polyline);
-        allPoints = allPoints.concat(points);
-
-        // 도착지(to) 위에 시간 말풍선
-        const mins = Math.round(segDuration / 60);
-        const midIdx = Math.floor(points.length / 2);
-        const midPoint = midIdx < points.length ? points[midIdx] : new kakao.maps.LatLng(to.lat, to.lng);
-        const bubble = new kakao.maps.CustomOverlay({
-          position: midPoint,
-          content: `<div style="background:${color};color:#fff;border-radius:12px;padding:3px 8px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.3);">${mins}분</div>`,
-          zIndex: 25
-        });
-        bubble.setMap(map);
-        routeTimeOverlays.push(bubble);
-
-      } else {
-        throw new Error('route fail');
+        leg = { points: points.length ? points : [from, to], time: route.summary.duration, dist: route.summary.distance };
       }
-    } catch(e) {
-      corsError = true;
-      // 직선 대체
-      const points = [
-        new kakao.maps.LatLng(from.lat, from.lng),
-        new kakao.maps.LatLng(to.lat, to.lng)
-      ];
-      const polyline = new kakao.maps.Polyline({
-        path: points, strokeWeight: 4,
-        strokeColor: color, strokeOpacity: 0.6, strokeStyle: 'shortdash'
-      });
-      polyline.setMap(map);
-      routePolylines.push(polyline);
-      allPoints = allPoints.concat(points);
-    }
+    } catch(e) { leg = null; }
+
+    if (routeJob !== job) return; // 그사이 초기화하거나 순서를 바꾸거나 새로 계산한 경우입니다
+    // 실패한 구간은 직선으로 대신합니다
+    legs.push(leg || { points: [from, to], time: 0, dist: 0, straight: true });
   }
 
+  clearRouteLines();
+  const bounds = new kakao.maps.LatLngBounds(), bubbles = [];
+  legs.forEach((leg, i) => {
+    const color = getSegmentColor(i);
+    const path = leg.points.map(p => new kakao.maps.LatLng(p.lat, p.lng));
+    path.forEach(p => bounds.extend(p));
+    if (path.length < 2) return;
+
+    const polyline = new kakao.maps.Polyline(leg.straight
+      ? { path, strokeWeight: 4, strokeColor: color, strokeOpacity: 0.6, strokeStyle: 'shortdash' }
+      : { path, strokeWeight: 5, strokeColor: color, strokeOpacity: 0.85, strokeStyle: 'solid' });
+    polyline.setMap(map);
+    routePolylines.push(polyline);
+    if (leg.straight) return;
+
+    // 구간의 가운데에 시간 말풍선
+    const mins = Math.round(leg.time / 60), mid = Math.floor(path.length / 2);
+    const bubble = new kakao.maps.CustomOverlay({
+      position: path[mid],
+      content: `<div style="background:${color};color:#fff;border-radius:12px;padding:3px 8px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.3);">${mins}분</div>`,
+      zIndex: 25
+    });
+    bubble.setMap(map);
+    routeTimeOverlays.push(bubble);
+    bubbles.push({ lat: leg.points[mid].lat, lng: leg.points[mid].lng, w: String(mins).length * 7 + 32, h: 24 });
+  });
+
   // 경유지 번호 마커
-  routeStops.forEach((s, i) => {
+  goals.forEach((s, i) => {
     const color = getSegmentColor(i);
     const overlay = new kakao.maps.CustomOverlay({
       position: new kakao.maps.LatLng(s.lat, s.lng),
@@ -9653,30 +9766,257 @@ async function drawRouteFromOrigin(origin) {
     routeMarkers.push(overlay);
   });
 
-  // 지도 범위
-  if (allPoints.length > 0) {
-    const bounds = new kakao.maps.LatLngBounds();
-    allPoints.forEach(p => bounds.extend(p));
-    map.setBounds(bounds);
-    setTimeout(() => kakao.maps.event.trigger(map, 'resize'), 200);
-  }
+  // 지도 범위. PC 에서는 열려 있는 동선 짜기 창에 경로가 가려지지 않게 합니다.
+  const side = isWideScreen() && isVisible('route-panel') ? mapScreenRects(['#route-panel'])[0] : null;
+  if (side) map.setBounds(bounds, 32, 32, 32, Math.round(side.x + side.w) + 32);
+  else map.setBounds(bounds);
+  setTimeout(() => kakao.maps.event.trigger(map, 'resize'), 200);
+
+  const failed = legs.some(l => l.straight), total = key => legs.reduce((n, l) => n + l[key], 0), time = total('time');
+  showRouteOnMap({ from: origin, stops: goals, legs, bubbles, time, failed });
 
   // 패널 구간 시간 갱신
+  routeSegmentTimes = legs.map(l => l.time); // i번 구간 = stops[i]→stops[i+1]
   renderRouteStops();
 
   // 요약
   const summary = document.getElementById('route-summary');
-  if (!corsError && totalTime > 0) {
-    const mins = Math.round(totalTime / 60);
-    const km = (totalDist / 1000).toFixed(1);
-    summary.textContent = `총 ${km}km · 약 ${mins}분 (실시간 교통상황 반영)`;
+  if (!failed && time > 0) {
+    const mins = Math.round(time / 60), change = before && !before.failed ? mins - Math.round(before.time / 60) : 0;
+    const text = `총 ${(total('dist') / 1000).toFixed(1)}km · 약 ${mins}분` + (change ? ` (${Math.abs(change)}분 ${change > 0 ? '증가' : '감소'})` : '');
+    summary.textContent = text + ' (실시간 교통상황 반영)';
     summary.style.display = 'block';
-    showToast('경로 계산 완료');
+    showToast(before ? text : '경로 계산 완료');
   } else {
-    summary.textContent = corsError ? '직선으로 표시됩니다 (API 연결 실패)' : '';
-    summary.style.display = corsError ? 'block' : 'none';
-    showToast(corsError ? 'API 오류 - 직선으로 표시' : '완료');
+    summary.textContent = failed ? '직선으로 표시됩니다 (API 연결 실패)' : '';
+    summary.style.display = failed ? 'block' : 'none';
+    showToast(failed ? 'API 오류 - 직선으로 표시' : '완료');
   }
+}
+
+// ── 경로가 표시된 동안의 지도 ──
+// 출발지로 고른 고객사 · 경유지 · 목적지 · 경로 주변의 고객사만 상호명을 표시하고, 나머지는 작고 흐린 점으로 남깁니다.
+// 상호명의 자리는 그때그때 계산하며, 평소에 쓰는 배치(coway_map_layout_)는 쓰지도 고치지도 않습니다.
+const ROUTE_NEAR_M = 1000; // 경로에서 이 거리(m) 이내이면 주변 고객사입니다
+const ROUTE_CELL = 8;      // 경로를 나누는 칸의 크기(px). 상호명이 이 칸을 피합니다
+
+function sameMapSpot(a, b) { return Math.abs(a.lat - b.lat) < MAP_SAME_SPOT && Math.abs(a.lng - b.lng) < MAP_SAME_SPOT; }
+function isRouteStart(p) { return routeView.from.chosen && sameMapSpot(routeView.from, p); }
+function isRouteCustomer(row) { return customers.includes(row.c); } // 주소를 직접 입력한 경유지와 삭제된 고객사는 아닙니다
+
+// view: { from 출발지 { lat, lng, chosen 직접 고른 것인지 }, stops 경유지와 목적지, legs 구간 [{ points, time, dist, straight }],
+//   bubbles 시간 말풍선의 위치와 크기, time 걸리는 시간(초), failed 직선으로 대신한 구간이 있는지 }
+function showRouteOnMap(view) {
+  const picked = routeView ? routeView.picked : null;
+  // far 좌표별 거리 · at 지도 단계별로 정한 상호명의 위치(자리의 번호 → 위치) · picked 작은 창을 연 자리
+  routeView = Object.assign(view, { far: new Map(), at: {}, picked });
+  renderAllMarkers();
+}
+
+// 좌표에서 경로까지의 거리입니다.
+//  leg   가장 가까운 구간(직선으로 대신한 구간을 포함). 경유지를 넣을 위치를 정할 때 씁니다
+//  m     거리(m). 직선으로 대신한 구간은 실제 길이 아니므로, 그 구간이 더 가까우면 null 입니다
+//  order 지나는 순서
+function routeDistanceOf(p) {
+  const key = p.lat + ',' + p.lng;
+  if (routeView.far.has(key)) return routeView.far.get(key);
+  const lat = Number(p.lat), lng = Number(p.lng), ky = 111195, kx = ky * Math.cos(lat * Math.PI / 180);
+  let any = null, road = null;
+  routeView.legs.forEach((leg, i) => {
+    const pts = leg.points;
+    let min = Infinity, place = 0;
+    for (let j = 0; j < pts.length; j++) {
+      const a = pts[j], b = pts[j + 1] || a, x = (a.lng - lng) * kx, y = (a.lat - lat) * ky, dx = (b.lng - a.lng) * kx, dy = (b.lat - a.lat) * ky;
+      const l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, -(x * dx + y * dy) / l)) : 0, d = (x + t * dx) ** 2 + (y + t * dy) ** 2;
+      if (d < min) { min = d; place = j + t; }
+    }
+    const m = Math.sqrt(min);
+    if (!any || m < any.m) any = { m, leg: i };
+    if (!leg.straight && (!road || m < road.m)) road = { m, order: i + place / pts.length };
+  });
+  const known = road && (road.m <= ROUTE_NEAR_M || road.m <= any.m), found = { leg: any.leg, m: known ? road.m : null, order: known ? road.order : null };
+  routeView.far.set(key, found);
+  return found;
+}
+
+function routeFarText(m) {
+  if (m < 100) return '100m 이내';
+  const near = Math.round(m / 100) * 100;
+  return '약 ' + (near < 1000 ? near + 'm' : (m / 1000).toFixed(1) + 'km');
+}
+
+// 고른 담당자 · 분류 · 검색에 해당하지 않아 빠진 경유지와 목적지를 더합니다. views: [{ spot, i, rows }]
+function addRouteStopSpots(views) {
+  routeView.stops.forEach(stop => {
+    const here = views.find(v => sameMapSpot(v.spot, stop));
+    if (here && here.rows.some(r => r.c.id === stop.id)) return;
+    const c = customers.find(x => x.id === stop.id), row = { c: c || { id: stop.id, name: stop.name }, places: c ? (c.addresses || []).filter(a => a.lat && a.lng && sameMapSpot(a, stop)) : [] };
+    if (row.places.length) nameMapRow(row);
+    else Object.assign(row, { text: String(stop.name), label: '', addrId: null, places: [{ label: '', lat: stop.lat, lng: stop.lng }] });
+    if (here) { here.rows.push(row); return; }
+    const lat = Number(stop.lat), lng = Number(stop.lng), p = new kakao.maps.LatLng(lat, lng).toCoords(), u = p.getX(), v = -p.getY();
+    if (Number.isFinite(u) && Number.isFinite(v)) views.push({ spot: { key: '>' + stop.stopKey, lat, lng, u, v }, i: -1, rows: [row] });
+  });
+}
+
+// 점의 크기와 진하기를 정합니다. role: stop 출발지 · 경유지 · 목적지, near 주변 고객사, far 그 밖
+function markRouteSpot(s) {
+  const m = routeDistanceOf(s.spot).m;
+  s.role = isRouteStart(s.spot) || routeView.stops.some(x => sameMapSpot(x, s.spot)) ? 'stop' : m !== null && m <= ROUTE_NEAR_M ? 'near' : 'far';
+  s.scale = s.role === 'far' ? 0.7 : 1.3;
+  if (s.role === 'far') s.dot.setAttribute('opacity', 0.65);
+}
+
+// 상호명이 피할 자리입니다(층의 좌표). 경로 선 · 번호 표시 · 시간 말풍선 · 상호명이 없는 점이고, area 안의 것만 구합니다.
+function routeBlocks(area, labelled) {
+  const level = mapLayer.level, blocks = [], cells = new Set();
+  const add = (p, w, h) => { if (p.x > area.x0 - w && p.x < area.x1 + w && p.y > area.y0 - h && p.y < area.y1 + h) blocks.push({ x: p.x - w / 2, y: p.y - h / 2, w, h }); };
+  const at = p => {
+    if (!p.coords) { const c = new kakao.maps.LatLng(p.lat, p.lng).toCoords(); p.coords = { u: c.getX(), v: -c.getY() }; }
+    return mapPointAt(p.coords, level);
+  };
+  routeView.legs.forEach(leg => {
+    leg.line = leg.line || leg.points.map(p => ({ lat: p.lat, lng: p.lng }));
+    const pts = leg.line.map(at);
+    for (let j = 1; j < pts.length; j++) {
+      const a = pts[j - 1], b = pts[j];
+      if (Math.max(a.x, b.x) < area.x0 || Math.min(a.x, b.x) > area.x1 || Math.max(a.y, b.y) < area.y0 || Math.min(a.y, b.y) > area.y1) continue;
+      const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (ROUTE_CELL / 2)));
+      for (let k = 0; k <= n; k++) {
+        const x = a.x + (b.x - a.x) * k / n, y = a.y + (b.y - a.y) * k / n;
+        if (x >= area.x0 && x <= area.x1 && y >= area.y0 && y <= area.y1) cells.add(Math.floor(x / ROUTE_CELL) + ',' + Math.floor(y / ROUTE_CELL));
+      }
+    }
+  });
+  // 이어진 칸은 사각형 하나로 합칩니다. 피할 자리의 수가 줄어 지도 단계를 바꿀 때 빨리 표시됩니다.
+  cells.forEach(c => {
+    const [x, y] = c.split(',').map(Number); let w = 1, h = 1;
+    while (cells.delete((x + w) + ',' + y)) w++;
+    let left = x; while (cells.delete((left - 1) + ',' + y)) { left--; w++; }
+    let top = y;
+    if (w === 1) { while (cells.delete(x + ',' + (y + h))) h++; while (cells.delete(x + ',' + (top - 1))) { top--; h++; } }
+    cells.delete(c);
+    blocks.push({ x: left * ROUTE_CELL - 2, y: top * ROUTE_CELL - 2, w: w * ROUTE_CELL + 4, h: h * ROUTE_CELL + 4 });
+  });
+  routeView.bubbles.forEach(b => add(at(b), b.w, b.h));
+  mapLayer.spots.forEach(s => { if (s.role === 'stop' && routeView.stops.some(x => sameMapSpot(x, s.spot))) add(s, 30, 30); else if (!labelled.has(s)) add(s, 9, 9); });
+  return blocks;
+}
+
+// 상호명을 놓습니다. 먼저 경로만 피한 자리를 정해 그 단계에서 계속 쓰고, 화면 끝과 단추에 가려진 것만 그때그때 옮깁니다.
+// 지도를 끄는 동안에는 부르지 않습니다. 바뀐 것이 없으면 다시 계산하지 않습니다.
+function placeRouteLabels() {
+  const layer = mapLayer;
+  if (!routeView || !layer || !layer.origin || layer.level === null) return;
+  const el = document.getElementById('map'), W = el.clientWidth || 0, H = el.clientHeight || 0, view = W && H ? { w: W, h: H } : null, at = mapScreenAt();
+  const screen = view ? mapScreenRects(MAP_BUTTONS.concat(isWideScreen() ? '#route-panel' : [])) : [];
+  const picked = pickedRouteSpot(), labelled = new Set(layer.spots.filter(s => s === picked || (showLabels && s.role !== 'far')));
+  const cover = view && picked ? mapScreenRects(['#route-spot']) : [];
+  const key = JSON.stringify([layer.level, Math.round(at.x), Math.round(at.y), view, screen, cover, [...labelled].map(s => s.spot.key), picked && picked.spot.key]);
+  if (layer.fitted && layer.fitted.spots === layer.spots && layer.fitted.key === key) return;
+  layer.fitted = { spots: layer.spots, key };
+  const base = routeView.at[layer.level] = routeView.at[layer.level] || new Map();
+
+  // 화면의 두 배 너비 안에 있는 것까지 미리 놓아, 지도를 조금 옮겨도 자리가 바뀌지 않게 합니다.
+  const all = [...labelled], more = view ? 0.5 : 0, area = view ? { x0: -at.x - W * more, x1: -at.x + W * (1 + more), y0: -at.y - H * more, y1: -at.y + H * (1 + more) } : { x0: -Infinity, x1: Infinity, y0: -Infinity, y1: Infinity };
+  const kept = s => { const x = base.get(s.spot.key); return x && x.w === s.w && x.h === s.h ? x.at : null; };
+  const blocks = routeBlocks(area, labelled), near = all.filter(s => kept(s) || (s.x >= area.x0 && s.x <= area.x1 && s.y >= area.y0 && s.y <= area.y1));
+  fitLabels(near.map(s => ({ x: s.x, y: s.y, w: s.w, h: s.h, at: kept(s) })), null, blocks.map(b => ({ x: b.x - 1, y: b.y - 1, w: b.w + 2, h: b.h + 2 })))
+    .forEach(m => { const s = near[m.i]; base.set(s.spot.key, { w: s.w, h: s.h, at: m.at }); });
+
+  // 빈자리를 찾지 못한 것은 점 옆에 놓습니다. 상호명을 생략하지 않습니다.
+  const items = all.map(s => ({ x: at.x + s.x, y: at.y + s.y, w: s.w, h: s.h, at: kept(s) || { dx: 10, dy: -s.h / 2, lx: 0, ly: 0 } }));
+  if (view) {
+    const taken = blocks.map(b => ({ x: b.x + at.x, y: b.y + at.y, w: b.w, h: b.h })).concat(screen), n = all.indexOf(picked);
+    fitLabels(items, view, taken).forEach(m => { items[m.i].at = m.at; });
+    // 누른 상호명이 작은 창에 가려지면 그것만 옮깁니다. 나머지까지 옮기면 창을 열 때마다 배치가 크게 바뀝니다.
+    if (n >= 0) fitLabels([items[n]], view, taken.concat(cover, items.filter((p, i) => i !== n).map(p => ({ x: p.x + p.at.dx, y: p.y + p.at.dy, w: p.w, h: p.h })))).forEach(m => { items[n].at = m.at; });
+  }
+  layer.spots.forEach(s => { if (!labelled.has(s)) placeMapLabel(s, null); s.box.classList.toggle('picked', s === picked); });
+  all.forEach((s, i) => placeMapLabel(s, items[i].at));
+}
+
+// ── 작은 창 ── 경로가 표시된 동안 점이나 상호명을 누르면 엽니다.
+function openRouteSpot(s) {
+  const opened = isVisible('route-spot');
+  routeView.picked = { key: s.spot.key, lat: s.spot.lat, lng: s.spot.lng, ids: s.rows.map(r => r.c.id) };
+  renderRouteSpot();
+  placeRouteLabels();
+  if (!opened) pushNavGuard();
+}
+
+function closeRouteSpot() {
+  if (!isVisible('route-spot')) return;
+  layerChanged();
+  document.getElementById('route-spot').style.display = 'none';
+  if (routeView) { routeView.picked = null; placeRouteLabels(); }
+}
+
+// 작은 창을 연 자리입니다. 자료가 바뀌면 번호로 다시 찾습니다.
+function pickedRouteSpot() {
+  const p = routeView && routeView.picked;
+  if (!p || !mapLayer) return null;
+  const has = s => s.rows.some(r => p.ids.includes(r.c.id) && isRouteCustomer(r));
+  return mapLayer.spots.find(s => s.spot.key === p.key && has(s)) || mapLayer.spots.find(s => sameMapSpot(s.spot, p) && has(s)) || null;
+}
+
+function renderRouteSpot() {
+  if (!routeView || !routeView.picked) return;
+  const s = pickedRouteSpot();
+  if (!s) { closeRouteSpot(); return; } // 고객사가 삭제되었거나 고른 조건에서 빠진 경우입니다
+  const m = routeDistanceOf(s.spot).m;
+  document.getElementById('route-spot-list').innerHTML = s.rows.filter(isRouteCustomer).map(row => `
+    <div class="route-spot-row">
+      <div class="route-spot-name">${escapeHtml(row.text)}</div>
+      <div class="route-spot-foot">
+        <span class="route-far">${m === null ? '' : '경로에서 ' + routeFarText(m)}</span>
+        <button class="route-detail-btn" data-id="${escapeHtml(row.c.id)}" data-addr="${escapeHtml(row.addrId)}" onclick="openRouteSpotDetail(this.dataset.id, this.dataset.addr)">상세 보기</button>
+        ${canAddRouteVia(s, row) ? routeViaButton(s, row) : ''}
+      </div>
+    </div>`).join('');
+  document.getElementById('route-spot').style.display = 'flex';
+}
+
+function openRouteSpotDetail(custId, addrId) {
+  closeRouteSpot();
+  openDetail(custId, null, addrId || null);
+}
+
+// ── 경로 주변 고객사와 경유 추가 ──
+// 이미 출발지 · 경유지 · 목적지인 고객사는 추가할 수 없습니다.
+function canAddRouteVia(s, row) {
+  return isRouteCustomer(row) && !isRouteStart(s.spot) && !routeStops.some(x => x.id === row.c.id && sameMapSpot(x, s.spot));
+}
+
+function routeViaButton(s, row) {
+  return `<button class="route-via-btn" data-key="${escapeHtml(s.spot.key)}" data-id="${escapeHtml(row.c.id)}" onclick="addRouteVia(this.dataset.key, this.dataset.id)">경유 추가</button>`;
+}
+
+function renderRouteNearby() {
+  const box = document.getElementById('route-nearby'), found = [];
+  if (routeView) mapLayer.spots.forEach(s => {
+    const far = routeDistanceOf(s.spot);
+    if (far.m !== null && far.m <= ROUTE_NEAR_M) s.rows.forEach(row => { if (canAddRouteVia(s, row)) found.push({ s, row, far }); });
+  });
+  box.style.display = found.length ? 'block' : 'none';
+  box.innerHTML = !found.length ? '' : `<div class="route-list-title">경로 주변 고객사 ${found.length}곳</div>` +
+    found.sort((a, b) => a.far.order - b.far.order).map(({ s, row, far }) => `
+      <div class="route-stop-row">
+        <span class="route-stop-name">${escapeHtml(row.text)}</span>
+        <span class="route-far">${routeFarText(far.m)}</span>
+        ${routeViaButton(s, row)}
+      </div>`).join('');
+}
+
+// 가장 가까운 구간의 도착지 앞에 넣고 다시 계산합니다. 넣는 값의 모양은 추가 창(renderRoutePicker · addRouteStop)과 같습니다.
+function addRouteVia(key, custId) {
+  if (!routeView || isRouteBusy()) return;
+  const s = mapLayer.spots.find(x => x.spot.key === key), row = s && s.rows.find(r => r.c.id === custId);
+  if (!row || !canAddRouteVia(s, row)) return;
+  const place = row.places[0], addrs = (row.c.addresses || []).filter(a => a.lat && a.lng), idx = Math.max(0, addrs.indexOf(place));
+  const name = row.c.name + (place.label ? ' (' + place.label + ')' : addrs.length > 1 ? ' (주소' + (idx + 1) + ')' : '');
+  routeStops.splice(routeDistanceOf(s.spot).leg, 0, { id: custId, stopKey: custId + '_' + idx, name, lat: parseFloat(place.lat), lng: parseFloat(place.lng) });
+  recalcRoute();
 }
 
 // ==================== INIT ====================

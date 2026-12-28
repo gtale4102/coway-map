@@ -985,7 +985,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
         <button class="nav-btn" onclick="toggleMoreMenu()"><svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg>더보기</button>
         <div class="more-back" id="more-back" onclick="closeMoreMenu()"></div>
         <div class="more-menu" id="more-menu">
-          <button onclick="openFromMore('history-sheet')">전체 컨택 이력<svg class="icon" aria-hidden="true"><use href="#i-next"></use></svg></button>
+          <button onclick="openFromMore('history-sheet')">컨택 이력<svg class="icon" aria-hidden="true"><use href="#i-next"></use></svg></button>
           <button onclick="openFromMore('category-sheet')">분류 관리<svg class="icon" aria-hidden="true"><use href="#i-next"></use></svg></button>
           <button onclick="openFromMore('settings-sheet')">설정<svg class="icon" aria-hidden="true"><use href="#i-next"></use></svg></button>
         </div>
@@ -1112,6 +1112,11 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
     <button class="submit-btn" onclick="submitDailyLog()">저장</button>
 
     <div class="section-divider" style="margin-top:20px;" id="today-logs-title">오늘 기록된 컨택</div>
+    <div class="seg" style="margin-bottom:8px;">
+      <button class="seg-btn" id="daily-owner-all" onclick="setLogOwner('all')">전체</button>
+      <button class="seg-btn" id="daily-owner-me" onclick="setLogOwner('me')"></button>
+      <button class="seg-btn" id="daily-owner-partner" onclick="setLogOwner('partner')"></button>
+    </div>
     <div id="today-logs"></div>
   </div>
 </div>
@@ -1139,7 +1144,8 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
     <!-- v8.01 · 2026-12-27 · 작은 변화 · 「컨택 기록」 메뉴의 이름을 「컨택 등록」으로 변경(동작과 자료는 그대로) -->
     <!-- v8.10 · 2026-12-27 · 중간 변화 · 로그인 진행 안내 추가, 첫 조회와 지도 준비를 로그인 확인과 동시에 실행, 홈 화면 아이콘 변경 -->
     <!-- v8.20 · 2026-12-27 · 중간 변화 · 설정에 「컨택 자동 기록」 항목(휴대폰 등록 · 해제) 추가, 통화와 문자를 컨택 이력에 등록하는 서버 기능 추가, 아이콘 파일 이름 변경(그림은 그대로) -->
-    <div class="sheet-title">설정 <span class="app-version">v8.20</span></div>
+    <!-- v8.30 · 2026-12-29 · 중간 변화 · 컨택 이력 화면과 컨택 등록 화면의 그날 기록에 소유자 선택(전체 · 두 사람의 이름)을 추가하고 처음에는 로그인한 사람의 고객사만 표시, 「전체 컨택 이력」의 이름을 「컨택 이력」으로 변경(자료와 저장 방식은 그대로) -->
+    <div class="sheet-title">설정 <span class="app-version">v8.30</span></div>
     <button class="sheet-close" onclick="closeAllSheets()" aria-label="닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
   </div>
   <div class="sheet-body">
@@ -1262,13 +1268,18 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
   </div>
 </div>
 
-<!-- 전체 컨택 이력 시트 -->
+<!-- 컨택 이력 시트 -->
 <div class="bottom-sheet" id="history-sheet">
   <div class="sheet-header">
-    <div class="sheet-title">전체 컨택 이력</div>
+    <div class="sheet-title">컨택 이력</div>
     <button class="sheet-close" onclick="closeAllSheets()" aria-label="닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
   </div>
   <div class="sheet-body">
+    <div class="seg" style="margin-bottom:8px;">
+      <button class="seg-btn" id="history-owner-all" onclick="setLogOwner('all')">전체</button>
+      <button class="seg-btn" id="history-owner-me" onclick="setLogOwner('me')"></button>
+      <button class="seg-btn" id="history-owner-partner" onclick="setLogOwner('partner')"></button>
+    </div>
     <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
       <input type="text" class="form-input" id="history-search" placeholder="고객사 검색..." oninput="renderHistoryBody()" style="flex:1; min-width:120px;">
       <select class="form-select" id="history-type" onchange="renderHistoryBody()" style="width:90px;">
@@ -3442,6 +3453,7 @@ let trash = []; // 삭제된 고객사 보관 (복원 가능)
 let activeFilters = new Set(); // 비어있으면 = 전체 표시, 채워지면 = 그 분류만 표시
 let categoryAllMode = true;
 let ownerFilter = 'all';
+let logOwner = 'me'; // 컨택 이력 화면과 컨택 등록 화면의 소유자 선택. 화면을 열 때마다 me 로 시작합니다
 let showLabels = localStorage.getItem('coway_show_labels_v1') !== '0'; // 설정이 없으면 켜진 상태입니다
 let isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 let currentUser = '';
@@ -6220,7 +6232,7 @@ function setupDailySheet(prefillId, prefillName, prefillAddrId) {
   selectedLogType = null;
   ['visit','call','sms'].forEach(t => document.getElementById('ql-' + t).className = 'quick-log-btn');
   document.getElementById('daily-memo').value = '';
-  renderTodayLogs();
+  setLogOwner('me');
 }
 
 function selectLogType(type) {
@@ -6253,7 +6265,8 @@ async function submitDailyLog() {
   try {
     c.logs = (c.logs || []).concat([{ id: newId('log'), type: selectedLogType, date, memo, addressId }]);
     const saving = saveScreen({}, '기록되었습니다');
-    renderTodayLogs();
+    // 선택한 소유자의 고객사가 아니면 방금 등록한 기록이 보이지 않으므로 전체로 바꿉니다.
+    setLogOwner(isOwnedBy(c, logOwner) ? logOwner : 'all');
     const r = await saving;
     // 결과를 기다리는 동안 다른 내용을 입력하기 시작했으면 지우지 않습니다.
     if (r.result !== 'error' && document.getElementById('daily-customer').value === custId && memoInput.value.trim() === memo) {
@@ -6266,6 +6279,23 @@ async function submitDailyLog() {
   }
 }
 
+// 고객사가 소유자 선택(all 전체 · me 로그인한 사람 · partner 상대방)에 들어가는지 봅니다. 지도의 소유자 필터와 기준이 같습니다.
+function isOwnedBy(c, view) {
+  return view === 'all' || (c.owner === currentUser) === (view === 'me');
+}
+
+// 컨택 이력 화면과 컨택 등록 화면의 소유자를 선택하고, 열려 있는 화면의 목록을 다시 표시합니다.
+function setLogOwner(view) {
+  logOwner = view;
+  ['daily', 'history'].forEach(screen => ['all', 'me', 'partner'].forEach(v => {
+    const el = document.getElementById(`${screen}-owner-${v}`);
+    el.textContent = ownerViewName(v);
+    el.classList.toggle('on', v === view);
+  }));
+  if (document.getElementById('history-sheet').classList.contains('open')) renderHistoryBody();
+  if (document.getElementById('daily-sheet').classList.contains('open')) renderTodayLogs();
+}
+
 function renderTodayLogs() {
   const selDate = document.getElementById('daily-date-input').value || new Date().toISOString().slice(0, 10);
   const today = new Date().toISOString().slice(0, 10);
@@ -6274,7 +6304,7 @@ function renderTodayLogs() {
 
   const container = document.getElementById('today-logs');
   const dayLogs = [];
-  customers.forEach(c => {
+  customers.filter(c => isOwnedBy(c, logOwner)).forEach(c => {
     (c.logs || []).filter(l => l.date === selDate).forEach(l => {
       dayLogs.push({ ...l, customerName: c.name, customerId: c.id });
     });
@@ -7314,7 +7344,7 @@ function openSheet(id, arg1, arg2, arg3) {
   }
   if (id === 'daily-sheet') setupDailySheet(arg1, arg2, arg3);
   if (id === 'category-sheet') openCategoryManager();
-  if (id === 'history-sheet') renderHistoryBody();
+  if (id === 'history-sheet') setLogOwner('me');
   if (id === 'remind-sheet') renderRemindList();
   if (id === 'trash-sheet') { trashShown = TRASH_SHOW_LIMIT; renderTrashBody(); }
   if (id === 'asks-sheet') renderAsks(true);
@@ -7517,11 +7547,18 @@ window.addEventListener('popstate', function() {
 window.addEventListener('load', () => { pushNavGuard(); layerChangedAt = 0; });
 
 // ==================== EXPORT/IMPORT ====================
+// 소유자 선택의 이름입니다. 로그인한 사람에 따라 me 와 partner 의 이름이 바뀝니다.
+function ownerViewName(view) {
+  if (view === 'all') return '전체';
+  if (view === 'me') return currentUser === '태일' ? '김태일' : currentUser;
+  return currentUser === '태일' ? '정열' : '김태일';
+}
+
 function updateOwnerLabel() {
   const meLabel = document.getElementById('owner-me-label');
   const partnerLabel = document.getElementById('owner-partner-label');
-  if (meLabel) meLabel.textContent = currentUser === '태일' ? '김태일' : currentUser;
-  if (partnerLabel) partnerLabel.textContent = currentUser === '태일' ? '정열' : '김태일';
+  if (meLabel) meLabel.textContent = ownerViewName('me');
+  if (partnerLabel) partnerLabel.textContent = ownerViewName('partner');
 }
 
 function changeUser() {
@@ -9192,7 +9229,7 @@ function getFilteredLogs() {
   const typeFilter = document.getElementById('history-type')?.value || 'all';
 
   const allLogs = [];
-  customers.forEach(c => {
+  customers.filter(c => isOwnedBy(c, logOwner)).forEach(c => {
     (c.logs || []).forEach(l => {
       if (typeFilter !== 'all' && l.type !== typeFilter) return;
       if (q && !c.name.toLowerCase().includes(q)) return;
@@ -9288,7 +9325,7 @@ function exportHistoryPDF() {
   const todayStr = new Date().toLocaleDateString('ko-KR');
 
   let html = `<!DOCTYPE html>
-  <html><head><meta charset="utf-8"><title>전체 컨택 이력</title><style>
+  <html><head><meta charset="utf-8"><title>컨택 이력</title><style>
     @page { size: A4; margin: 18mm; }
     body { font-family: 'Noto Sans CJK KR','Malgun Gothic',sans-serif; color:#222; font-size:11px; padding:16px; }
     h1 { font-size:18px; margin-bottom:4px; }
@@ -9307,8 +9344,8 @@ function exportHistoryPDF() {
     @media print { .print-btn { display:none; } }
   </style></head><body>
   <button class="print-btn" onclick="window.print()">🖨️ 인쇄 / PDF로 저장</button>
-  <h1>전체 컨택 이력</h1>
-  <div class="meta">출력일: ${todayStr} · 총 ${groups.length}개 고객사 · ${allLogs.length}건</div>
+  <h1>컨택 이력</h1>
+  <div class="meta">출력일: ${todayStr} · 소유자: ${escapeHtml(ownerViewName(logOwner))} · 총 ${groups.length}개 고객사 · ${allLogs.length}건</div>
   `;
 
   groups.forEach(g => {

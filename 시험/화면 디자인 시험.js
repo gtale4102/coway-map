@@ -68,7 +68,7 @@ const tests = {
   },
   '4. 더보기': async () => {
     const { s } = await ready(), more = () => [s.open('more-menu'), s.open('more-back')]; same('처음에는 닫힘', more(), [false, false]);
-    for (const [id, title] of [['history-sheet', '전체 컨택 이력'], ['category-sheet', '분류 관리'], ['settings-sheet', '설정']]) {
+    for (const [id, title] of [['history-sheet', '컨택 이력'], ['category-sheet', '분류 관리'], ['settings-sheet', '설정']]) {
       s.tap('toggleMoreMenu()'); same(title + ' - 메뉴가 열림', more(), [true, true]); s.tap(`openFromMore('${id}')`); same(title + ' - 화면이 열리고 메뉴는 닫힘', [s.open(id), ...more()], [true, false, false]);
       check(title + ' - 제목', s.$(id).querySelector('.sheet-title').textContent.startsWith(title), s.$(id).querySelector('.sheet-title').textContent); s.emit('popstate'); same(title + ' - 뒤로가기로 닫힘', [s.open(id), ...more()], [false, false, false]);
     }

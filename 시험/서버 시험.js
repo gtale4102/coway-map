@@ -549,6 +549,95 @@ TESTS[30] = ['주소에 좌표가 없는 이전 고객사', () => {
   [s, A] = two(make()); A.save((d, i, x) => { Object.assign(x('c1').addresses[1], { lat: 35.5, lng: 128.5 }); }); c = find(load(s), 'c1'); same('주소의 좌표를 구하면 그 좌표를 씀', [c.lat, rowOf(s, '고객사', 'c1')['기타']], [35.5, '']);
 }];
 
+// ── 컨택 자동 기록 ── 휴대폰은 구글 로그인 없이 전용 키로만 요청합니다. 날짜는 실행하는 날의 한국 날짜에서 셉니다.
+const sha = t => crypto.createHash('sha256').update(t, 'utf8').digest('hex');
+const ago = n => new Date(Date.now() + 9 * 3600000 - n * 86400000).toISOString().slice(0, 10);
+const PHONE = n => '010-0000-000' + n, digits = n => '0100000000' + n;
+// 고객사마다 a 주소에 다른 번호가 있고, b 주소에는 번호가 없습니다.
+const withPhones = () => { const d = sample(); d.customers.forEach((c, i) => { c.logs = []; c.addresses[0].contactPhone = PHONE(i + 1); c.addresses[1].contactPhone = ''; }); return d; };
+class Phone {
+  constructor(server, email) { this.s = server; this.email = email || 'user1@example.com'; this.issue(); }
+  issue() { this.key = this.s.post({ action: 'deviceIssue' }, this.email).key; this.salt = this.ask('contactNumbers').salt; return this; }
+  ask(action, more, key) { return this.s.post(Object.assign({ action, key: key || this.key }, more), null); }
+  mark(n) { return sha(this.salt + ':' + digits(n)); }
+  call(n, day, calls, seconds) { return { n: this.mark(n), date: ago(day), type: 'call', calls, seconds }; }
+  sms(n, day, sent, received) { return { n: this.mark(n), date: ago(day), type: 'sms', sent, received }; }
+  add(...days) { return this.ask('contactAdd', { v: 1, days }); }
+  lastAt() { return this.s.post({ action: 'deviceStatus' }, this.email).device.lastAt; }
+}
+const counts = r => [r.ok, r.added, r.updated, r.skipped, r.invalid, r.more];
+const logsOf = (s, id) => find(load(s), id).logs.map(l => [l.type, l.date, l.memo]);
+TESTS[31] = ['컨택 자동 기록 - 등록과 다시 보내기', () => {
+  const s = newServer(withPhones()), P = new Phone(s), days = [P.call(1, 1, 3, 661), P.sms(1, 1, 2, 1), P.sms(2, 0, 0, 4), P.call(2, 1500, 1, 60)];
+  same('등록 전의 전송 시각', P.lastAt(), null);
+  s.hooks.beforeBatch = () => { throw apiError(503, 'The service is currently unavailable.'); };
+  same('저장하지 못하면 오류로 답하고 전송 시각은 그대로', [P.add(...days), P.lastAt()], [{ ok: false, error: 'sheets-api' }, null]);
+  s.hooks = {}; same('등록', counts(P.add(...days)), [true, 4, 0, 0, 0, false]);
+  same('메모', [logsOf(s, 'c1').sort(), logsOf(s, 'c2').sort()], [[['call', ago(1), '통화 3회 · 12분 (자동 기록)'], ['sms', ago(1), '문자 발신 2건 · 수신 1건 (자동 기록)']], [['call', ago(1500), '통화 1회 · 1분 (자동 기록)'], ['sms', ago(0), '문자 수신 4건 (자동 기록)']]]);
+  const l = find(load(s), 'c1').logs.find(x => x.type === 'call'), row = rowOf(s, '컨택 이력', l.id);
+  same('이력의 번호와 값', [l.id, l.auto, l.addressId, row['기록 계정']], ['auto_' + sha(['c1', ago(1), 'call', 'user1@example.com'].join('\n')), { numbers: [sha(digits(1)).slice(0, 16)], calls: 3, seconds: 661 }, undefined, 'user1@example.com']);
+  const v = versionOf(s), before = dataSnapshot(s);
+  same('같은 자료를 다시 보내면 그대로', [counts(P.add(...days)), versionOf(s), dataSnapshot(s) === before], [[true, 0, 0, 4, 0, false], v, true]);
+  P.issue(); same('휴대폰을 다시 등록한 뒤에도 그대로', [counts(P.add(P.call(1, 1, 3, 661), P.sms(1, 1, 2, 1))), versionOf(s)], [[true, 0, 0, 2, 0, false], v]);
+  const Q = new Phone(s, 'user2@example.com'); same('다른 계정의 기록은 있는 이력을 고치지 않음', [counts(Q.add(Q.call(1, 1, 9, 900))), versionOf(s)], [[true, 0, 0, 1, 0, false], v]);
+  same('빈 목록도 정상 요청', [counts(P.add()), !!P.lastAt(), versionOf(s)], [[true, 0, 0, 0, 0, false], true, v]);
+  same('받은 자료를 화면이 다시 보낼 때 변경 없음', new Device(s).ops(() => {}), []);
+  const many = Array.from({ length: 60 }, (_, i) => [P.call(3, i, 1, 30), P.sms(3, i, 1, 0)]).flat();
+  same('120건은 100건씩 나누어 등록', [counts(P.add(...many)), find(load(s), 'c3').logs.length, find(load(s), 'c3').logs.every(x => x.date >= ago(49))], [[true, 100, 0, 0, 0, true], 100, true]);
+  same('다시 보내면 나머지', [counts(P.add(...many)), find(load(s), 'c3').logs.length, s.unlockedWrites], [[true, 20, 0, 100, 0, false], 120, 0]);
+}];
+TESTS[32] = ['컨택 자동 기록 - 등록하지 않는 것', () => {
+  const data = withPhones(); data.customers[0].logs = [log('m1', { type: 'call', date: ago(1), memo: '직접 등록' })]; data.customers[3].addresses[1].contactPhone = PHONE(5) + ' / ' + PHONE(3);
+  data.customers[1].addresses[1].contactPhone = PHONE(6);
+  const s = newServer(data), P = new Phone(s), good = P.call(4, 2, 1, 60);
+  let r = P.add(P.call(1, 1, 3, 600), P.sms(1, 1, 1, 0), P.call(3, 1, 1, 60), P.sms(3, 1, 1, 0), P.call(9, 1, 1, 60));
+  same('직접 등록한 이력 · 두 고객사의 번호 · 등록되지 않은 번호', [counts(r), r.shared, logsOf(s, 'c1').sort(), logsOf(s, 'c3'), logsOf(s, 'c4')], [[true, 1, 0, 1, 0, false], [P.mark(3)], [['call', ago(1), '직접 등록'], ['sms', ago(1), '문자 발신 1건 (자동 기록)']], [], []]);
+  const bad = [null, 'x', {}, Object.assign({}, good, { type: 'visit' }), Object.assign({}, good, { type: 'constructor' }), Object.assign({}, good, { date: ago(-1) }), Object.assign({}, good, { date: '1999-12-31' }), Object.assign({}, good, { date: '2026-02-30' }), Object.assign({}, good, { date: '어제' }), Object.assign({}, good, { calls: -1 }), Object.assign({}, good, { calls: 1.5 }), Object.assign({}, good, { calls: '1' }), P.call(4, 2, 0, 0)];
+  r = P.add(...bad, good, good); same('어긋난 줄만 건너뜀', [counts(r), logsOf(s, 'c4')], [[true, 1, 0, 0, bad.length + 1, false], [['call', ago(2), '통화 1회 · 1분 (자동 기록)']]]);
+  const v = versionOf(s), refused = [{ v: 2, days: [good] }, { days: [good] }, { v: 1, days: {} }, { v: 1 }, { v: 1, days: Array(3001).fill(good) }].map(x => P.ask('contactAdd', x));
+  same('요청의 모양이 잘못되면 거부', [refused, versionOf(s)], [Array(5).fill({ ok: false, error: 'invalid-request' }), v]);
+  // 자동 이력이 다른 고객사의 것이 된 뒤, 원래 고객사의 다른 번호로 같은 날짜와 유형의 기록이 온 경우
+  P.add(P.call(2, 3, 1, 60)); const id = find(load(s), 'c2').logs[0].id; r = send(s, [{ t: 'log', k: 'set', id, cid: 'c3', set: { cid: ['c2', 'c3'] } }]);
+  same('계산한 번호가 다른 고객사의 이력에 쓰였으면 그 묶음만 건너뜀', [r.ok, counts(P.add(P.call(6, 3, 1, 60), P.sms(2, 3, 1, 0))), logsOf(s, 'c2')], [true, [true, 1, 0, 1, 0, false], [['sms', ago(3), '문자 발신 1건 (자동 기록)']]]);
+  // 담당자가 다른 고객사로 옮긴 경우
+  r = new Device(s).save((d, i, c) => { c('c4').addresses[0].contactPhone = ''; c('c1').addresses[1].contactPhone = PHONE(4); });
+  same('번호를 옮긴 뒤 다시 보내도 지난 기록은 새 고객사에 추가하지 않음', [r.ok, counts(P.add(good, P.call(4, 0, 1, 60))), logsOf(s, 'c4').length, logsOf(s, 'c1').filter(l => l[0] === 'call').map(l => l[1]).sort()], [true, [true, 1, 0, 0, 0, false], 1, [ago(1), ago(0)]]);
+}];
+TESTS[33] = ['컨택 자동 기록 - 늦은 통화의 반영', () => {
+  const data = withPhones(); data.customers[0].addresses[1].contactPhone = PHONE(7);
+  const s = newServer(data), P = new Phone(s), get = day => find(load(s), 'c1').logs.find(l => l.date === ago(day));
+  P.add(P.call(1, 1, 1, 50), P.call(1, 7, 1, 50), P.call(1, 8, 1, 50)); const first = get(1);
+  send(s, [{ t: 'log', k: 'set', id: first.id, cid: 'c1', set: { 'x:auto': [first.auto, Object.assign({ summary: '요약' }, first.auto)] } }]);
+  const r = P.add(P.call(1, 1, 2, 130), P.call(7, 1, 1, 60), P.call(1, 7, 2, 130), P.call(1, 8, 2, 130));
+  same('어제와 7일 전은 반영하고 8일 전은 그대로', [counts(r), [1, 7, 8].map(n => get(n).memo)], [[true, 0, 2, 1, 0, false], ['통화 3회 · 4분 (자동 기록)', '통화 2회 · 3분 (자동 기록)', '통화 1회 · 1분 (자동 기록)']]);
+  same('이력의 번호 · 모르는 항목 · 연락처 번호', [get(1).id, get(1).auto], [first.id, { summary: '요약', numbers: [1, 7].map(n => sha(digits(n)).slice(0, 16)), calls: 3, seconds: 190 }]);
+  const v = versionOf(s); same('값이 줄어도 그대로', [counts(P.add(P.call(1, 1, 1, 10))), versionOf(s)], [[true, 0, 0, 1, 0, false], v]);
+  P.add(P.call(1, 1, 1, 999)); same('항목마다 큰 값', [get(1).auto.calls, get(1).auto.seconds, get(1).memo], [3, 999, '통화 3회 · 17분 (자동 기록)']);
+}];
+TESTS[34] = ['컨택 자동 기록 - 전용 키의 권한', () => {
+  const data = withPhones(); data.customers[1].addresses[1].contactPhone = PHONE(3); data.trash = [customer(8, { addresses: [addr('a8', { contactPhone: PHONE(8) })], deletedAt: '2026-12-20T00:00:00.000Z' })];
+  const s = newServer(data), P = new Phone(s), NO = { ok: false, error: 'device-unauthorized' }, both = (key) => [P.ask('contactNumbers', {}, key), P.ask('contactAdd', { v: 1, days: [] }, key)], KEY = Object.keys(s.properties).find(k => k.startsWith('CONTACT_DEVICE_'));
+  const got = P.ask('contactNumbers'), text = js(got);
+  same('대조용 번호', got, { ok: true, salt: P.salt, numbers: [1, 2, 4].map(n => P.mark(n)).sort(), shared: [P.mark(3)] });
+  check('고객사명 · 담당자명 · 원래 번호가 없음', !/더미|담당|0000000|010-|"c\d"/.test(text), text);
+  same('전용 키로 다른 액션은 거부', ['load', 'ping', 'save', 'apply', 'discard', 'appendLog', 'deviceStatus', 'deviceIssue', 'deviceRevoke'].map(a => P.ask(a).error), Array(9).fill('unauthorized'));
+  same('키가 없거나 다르면 거부(구글 로그인이 있어도)', [s.post({ action: 'contactNumbers' }), s.post({ action: 'contactAdd', v: 1, days: [] }), ...both(P.key.slice(0, -1) + (P.key.endsWith('0') ? '1' : '0')), ...both('ALLOWED_EMAILS'), ...both({ a: 1 })], Array(8).fill(NO));
+  check('키 원문을 보관하지 않음', !js(s.properties).includes(P.key.split('.')[1]) && KEY.slice(15) === P.key.split('.')[0], Object.keys(s.properties));
+  const kept = s.properties[KEY]; s.properties[KEY] = js(Object.assign(JSON.parse(kept), { scope: ['other'] })); same('용도가 다른 키는 거부', both(), [NO, NO]); s.properties[KEY] = kept;
+  const list = s.properties.ALLOWED_EMAILS; s.properties.ALLOWED_EMAILS = 'user2@example.com'; same('승인 목록에서 뺀 계정의 키는 거부', both(), [NO, NO]);
+  delete s.properties.ALLOWED_EMAILS; same('승인 목록을 읽지 못하면 거부', both(), [NO, NO]); s.properties.ALLOWED_EMAILS = list;
+  s.lockBusy = true; same('잠금 대기 초과', [P.add(), s.post({ action: 'deviceIssue' }), s.post({ action: 'deviceRevoke' })], Array(3).fill({ ok: false, error: 'lock-timeout' })); s.lockBusy = false;
+  const old = P.key; P.issue(); same('다시 발급하기 전의 키는 거부하고 새 키는 허용', [both(old), P.add().ok], [[NO, NO], true]);
+  s.hooks.tryLock = () => { delete s.properties[KEY]; }; same('잠금을 기다리는 동안 해제한 키는 되살아나지 않음', [P.add(P.call(1, 1, 1, 60)), KEY in s.properties, logsOf(s, 'c1')], [NO, false, []]); s.hooks = {};
+  P.issue(); same('해제', [s.post({ action: 'deviceRevoke' }), s.post({ action: 'deviceStatus' }), both()], [{ ok: true, device: null }, { ok: true, device: null }, [NO, NO]]);
+  P.issue(); s.hooks.apiRead = () => { throw apiError(500, 'Internal error'); }; same('자료를 읽지 못함', both(), Array(2).fill({ ok: false, error: 'sheets-api' })); s.hooks = {};
+  s.call('setStorageMode_', '이전 중'); same('새 방식이 아니면 거부', both(), Array(2).fill({ ok: false, error: 'save-blocked' }));
+  same('음수가 섞인 바이트도 같은 16진수', [s.context.hexOf_([-1, -128, 0, 15, 127]), s.context.hexOf_([255, 128, 0, 15, 127])], ['ff80000f7f', 'ff80000f7f']);
+}];
+TESTS[35] = ['컨택 자동 기록 - 번호 정리', () => {
+  const s = newServer(); [['010-1111-1111', ['01011111111']], ['+82 10-1111-1111', ['01011111111']], ['02-000-0002 / 010-2222-2222', ['020000002', '01022222222']], ['내선 12', []]].forEach(([text, want]) => same(text, s.context.contactPhones_(text), want));
+}];
+
 const picked = process.argv.slice(2).map(Number), list = Object.keys(TESTS).map(Number).filter(n => !picked.length || picked.includes(n));
 let errors = 0;
 for (const n of list) {

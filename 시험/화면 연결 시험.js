@@ -619,7 +619,7 @@ const tests = {
     const gone = ['mergeAndSaveToSheet', 'saveToSheet', 'fetchSheetData', 'fetchSheetDataRetry', 'appendLogViaServer', 'loadFromLocal', 'loadData', 'saveData', 'saveRouteHistory', 'saveTrash', 'saveCats', 'markDeleted', 'markManyDeleted', 'unmarkDeleted', 'markRouteHistDeleted', 'markFolderDeleted', 'markTrashPurged', 'loadDeletedIds', 'loadDeletedRouteHistIds', 'loadDeletedFolderIds', 'loadPurgedTrashIds', 'ensureAddressIds', 'migrateContactsToAddresses', 'DEFAULT_CATEGORIES', 'sleep', 'offlineSaveNotified', 'getFreshIdToken', 'authEmail'];
     same('없앤 이름', gone.filter(n => new RegExp('\\b' + n + '\\b').test(code)), []);
     same('이전 저장 요청', ['appendLog', "'save'", '"save"'].filter(t => code.includes(t)), []);
-    same('서버를 부르는 곳', [...code.matchAll(/(?:postSheet|callSheet)\(([^,)]*)/g)].map(m => m[1]), ["'load'", "'ping'", 'action', 'action', 'action']);
+    same('서버를 부르는 곳', [...code.matchAll(/(?:postSheet|callSheet)\(([^,)]*)/g)].map(m => m[1]), ["'load'", "'ping'", 'action', 'action', 'action', 'action']);
     scripts.forEach((s, i) => { let e = null; try { new vm.Script(s); } catch (x) { e = x.message; } check('문법 ' + (i + 1), !e, e); });
     same('자료를 기기 저장소에 직접 쓰지 않음', OLD_KEYS.filter(k => new RegExp("setItem\\((?:'" + k + "')").test(code)).concat([...code.matchAll(/setItem\((\w+)/g)].map(m => m[1]).filter(n => ['STORAGE_KEY', 'CAT_KEY', 'ROUTE_HIST_KEY', 'TRASH_KEY', 'MANUAL_FOLDER_KEY'].includes(n))), []);
     // 화면에서 부르는 함수가 모두 있는지 봅니다.
@@ -1112,7 +1112,7 @@ const tests = {
     check('찾은 곳이 있음', found.length >= 4, found); same('순번과 정해진 색상뿐', [...new Set(found)].sort(), ['col', 'i']);
   },
   '25. 버전': async () => {
-    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v8.10');
+    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v8.20');
   },
   '26. 고객사명이 자바스크립트의 정해진 이름과 같음': async () => {
     const names = ['constructor', '일반1', '__proto__', 'constructor', 'toString', '일반2'], all = names.map((_, i) => 'c' + (i + 1));
@@ -1259,6 +1259,23 @@ const tests = {
       s.signIn('user1@example.com'); await W.run(5000); same('로그인하면 저장', [onServer(W, 'c1').memo, s.open('auth-screen')], ['공간 부족', false]); });
     await part('상태 표시를 누름', async () => { const { W, D, s } = await ready(); D.full = full; s.net = offline; await openEdit(W, s, 'c1'); s.set('f-memo', '먼저 저장'); s.tap('submitForm()'); await W.run(2000); s.run('closeAllSheets()'); s.login = null; await W.run(3700 * 1000); s.net = null; s.emit('online'); await W.run(3000);
       same('누르기 전', [s.open('auth-screen'), s.status()], [false, '기기에 기록하지 못함 · 로그인 필요 · 저장 대기 1건']); s.run('tapSaveStatus()'); same('누르면 로그인 화면이 열림', s.open('auth-screen'), true); s.signIn('user1@example.com'); await W.run(90000); same('로그인하면 저장', onServer(W, 'c1').memo, '먼저 저장'); });
+  },
+  '30. 컨택 자동 기록의 휴대폰 등록': async () => {
+    const desc = s => s.$('contact-device-desc').textContent, shows = s => ['check', 'issue', 'revoke'].filter(x => s.$('contact-device-' + x).style.display !== 'none').map(x => s.$('contact-device-' + x).textContent), open = async (W, s) => { s.run("openSheet('settings-sheet')"); await W.run(100); };
+    const devices = W => Object.keys(W.server.properties).filter(k => k.startsWith('CONTACT_DEVICE_')).length, kept = (D, s, key) => [s.doc.textContent, s.run('contactKey'), js([...D.map])].map(t => t.includes(key)), area = s => s.$('contact-key-area').style.display !== 'none';
+    await part('발급과 해제', async () => { const { W, D, s } = await ready(); await open(W, s); same('등록 전', [desc(s), shows(s), area(s)], ['등록된 휴대폰 없음', ['휴대폰 등록'], false]);
+      s.tap('issueContactDevice()'); await W.run(100); const key = s.$('contact-key').textContent; same('발급하면 키와 단추 2개', [/^[0-9a-f]{16}\.[0-9a-f-]{72}$/.test(key), area(s), s.$('contact-key-area').querySelectorAll('button').map(b => b.textContent), desc(s), shows(s)], [true, true, ['앱에 등록', '키 복사'], '등록됨 · 전송 기록 없음', ['다시 등록', '해제']]);
+      s.clipboard = 'ok'; s.tap('copyContactKey()'); await W.run(10); s.tap('openContactApp()'); same('키 복사와 앱에 등록', [s.copied === key, s.box.location.href], [true, 'intent://register?key=' + key + '#Intent;scheme=b2bccontact;package=com.b2bc.contact;end']);
+      s.run('closeAllSheets()'); same('설정을 닫으면 화면 · 변수 · 기기에 없음', [kept(D, s, key), area(s)], [[false, false, false], false]);
+      same('서버가 키를 확인', W.server.post({ action: 'contactAdd', key, v: 1, days: [] }, null).ok, true); await open(W, s); check('마지막 전송 시각', /^마지막 전송 \d{4}-\d\d-\d\d \d\d:\d\d$/.test(desc(s)), desc(s));
+      s.tap('issueContactDevice()'); same('다시 등록은 먼저 확인받음', [s.open('generic-confirm-popup'), W.count('deviceIssue')], [true, 1]); s.tap('genericConfirmOk()'); await W.run(100); const next = s.$('contact-key').textContent; same('다시 등록하면 새 키', [next.length, next !== key], [89, true]);
+      s.run("closeSheet('settings-sheet')"); same('다른 방법으로 닫아도 없음', kept(D, s, next), [false, false, false]); await open(W, s); s.tap('revokeContactDevice()'); s.tap('genericConfirmOk()'); await W.run(100); same('해제', [desc(s), shows(s), devices(W)], ['등록된 휴대폰 없음', ['휴대폰 등록'], 0]); });
+    await part('닫은 뒤에 도착', async () => { const { W, s } = await ready(); await open(W, s); s.net = a => a === 'deviceIssue' ? { after: 2000 } : null; s.tap('issueContactDevice()'); await W.run(100); same('처리하는 동안 단추를 숨김', shows(s), []); s.run('closeAllSheets()'); await W.run(3000); same('늦게 도착한 키는 버림', [devices(W), s.run('contactKey'), s.$('contact-key').textContent, area(s)], [1, '', '', false]); });
+    await part('실패', async () => { const { W, s } = await ready(); s.net = offline; await open(W, s); same('확인하지 못함', [desc(s), shows(s)], ['상태를 확인하지 못했습니다', ['다시 확인']]); s.net = null; s.tap('loadContactDevice(true)'); await W.run(100); same('다시 확인', shows(s), ['휴대폰 등록']);
+      s.net = a => a === 'deviceIssue' ? 'cut-reply' : null; s.tap('issueContactDevice()'); await W.run(100); same('응답을 받지 못하면 알리고 상태를 다시 확인', [last(s), desc(s), area(s)], ['처리하지 못했습니다. 다시 시도하십시오', '등록됨 · 전송 기록 없음', false]); });
+    await part('로그인 만료', async () => { const { W, s } = await ready(); s.login = null; await open(W, s); await W.run(3600 * 1000); s.tap('issueContactDevice()'); await W.run(100); same('단추를 누르면 로그인 화면', s.open('auth-screen'), true); s.signIn('user1@example.com'); await W.run(1000); same('로그인하면 이어서 발급', [s.open('auth-screen'), area(s), devices(W)], [false, true, 1]);
+      s.run('closeAllSheets()'); await W.run(3600 * 1000); await open(W, s); same('설정을 여는 것만으로는 로그인 화면을 띄우지 않음', [s.open('auth-screen'), shows(s)], [false, ['다시 확인']]); s.tap('loadContactDevice(true)'); await W.run(100); s.signIn('user1@example.com'); await W.run(1000); same('다시 확인', shows(s), ['다시 등록', '해제']);
+      await W.run(3600 * 1000); s.tap('issueContactDevice()'); s.tap('genericConfirmOk()'); await W.run(100); s.signIn('user2@example.com'); await W.run(1000); same('로그인하면서 계정이 바뀌면 발급하지 않고 상태를 다시 확인', [devices(W), area(s), desc(s)], [1, false, '등록된 휴대폰 없음']); });
   }
 };
 

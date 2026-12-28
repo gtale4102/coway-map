@@ -10,9 +10,9 @@
      앱이 무엇을 다루는지 드러나지 않게 '코웨이'·'고객사' 표현을 뺐다 - 되돌리지 말 것. -->
 <meta name="apple-mobile-web-app-title" content="B2BC 지도">
 <meta name="theme-color" content="#FFFFFF">
-<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
-<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192-map-v2.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icon-512-map-v2.png">
+<link rel="apple-touch-icon" href="icon-192-map-v2.png">
 <!-- 홈 화면의 아이콘과 이름. 견적 앱과 같은 크기로 표시되도록 같은 방식(any maskable)으로 지정합니다 -->
 <link rel="manifest" href="manifest.json">
 <title>B2BC 지도</title>
@@ -1138,7 +1138,8 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
     <!-- v8.00 · 2026-12-26 · 큰 변화 · 모든 화면의 색 · 글꼴 · 아이콘과 지도 첫 화면 · 길찾기 · 고객사 상세의 배치를 변경하고 화면 테마(밝게 · 어둡게 · 기기 설정)를 추가(자료와 저장 방식은 그대로) -->
     <!-- v8.01 · 2026-12-27 · 작은 변화 · 「컨택 기록」 메뉴의 이름을 「컨택 등록」으로 변경(동작과 자료는 그대로) -->
     <!-- v8.10 · 2026-12-27 · 중간 변화 · 로그인 진행 안내 추가, 첫 조회와 지도 준비를 로그인 확인과 동시에 실행, 홈 화면 아이콘 변경 -->
-    <div class="sheet-title">설정 <span class="app-version">v8.10</span></div>
+    <!-- v8.20 · 2026-12-27 · 중간 변화 · 설정에 「컨택 자동 기록」 항목(휴대폰 등록 · 해제) 추가, 통화와 문자를 컨택 이력에 등록하는 서버 기능 추가, 아이콘 파일 이름 변경(그림은 그대로) -->
+    <div class="sheet-title">설정 <span class="app-version">v8.20</span></div>
     <button class="sheet-close" onclick="closeAllSheets()" aria-label="닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
   </div>
   <div class="sheet-body">
@@ -1181,6 +1182,24 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
         <span style="font-size:12px;color:var(--text2);">일</span>
         <button class="action-btn small" onclick="saveRemindDaysFromSettings()">적용</button>
       </div>
+    </div>
+    <div class="setting-row">
+      <div class="setting-info">
+        <div class="setting-title">컨택 자동 기록</div>
+        <div class="setting-desc" id="contact-device-desc"></div>
+      </div>
+      <button class="action-btn small" id="contact-device-check" style="display:none;" onclick="loadContactDevice(true)">다시 확인</button>
+      <button class="action-btn small" id="contact-device-issue" style="display:none;" onclick="issueContactDevice()">휴대폰 등록</button>
+      <button class="action-btn small danger" id="contact-device-revoke" style="display:none;" onclick="revokeContactDevice()">해제</button>
+    </div>
+    <div class="record-card" id="contact-key-area" style="display:none; margin-top:12px;">
+      <div class="record-name">휴대폰 등록 키</div>
+      <div class="record-box" id="contact-key"></div>
+      <div class="record-buttons">
+        <button class="action-btn primary" onclick="openContactApp()">앱에 등록</button>
+        <button class="action-btn" onclick="copyContactKey()">키 복사</button>
+      </div>
+      <div class="record-note" style="margin:8px 0 0;">키는 이 화면에서만 표시됩니다</div>
     </div>
     <div class="setting-row" style="margin-top:8px;">
       <div class="setting-info">
@@ -4607,6 +4626,86 @@ function savePin() {
   showToast('PIN이 설정되었습니다');
 }
 
+// ==================== 컨택 자동 기록 ====================
+// 설정에서 휴대폰의 전용 키를 발급하고 해제합니다. 자료의 변경이 아니므로 저장 대기 목록을 거치지 않습니다.
+// 키는 아래 변수와 화면에만 두고 설정을 닫으면 지웁니다. 기기에 기록하지 않습니다.
+let contactDevice = null;    // 등록된 휴대폰 { issuedAt, lastAt }. 없으면 null
+let contactDeviceEmail = ''; // 위의 상태를 확인한 계정
+let contactDeviceTurn = 0;   // 설정을 닫거나 새로 요청할 때마다 올립니다. 번호가 바뀐 뒤에 도착한 응답은 표시하지 않습니다
+let contactKey = '';
+
+// stage 는 'busy'(확인 · 처리 중) · 'failed'(확인하지 못함) · 'ready' 입니다.
+function renderContactDevice(stage) {
+  const show = (id, on) => { document.getElementById(id).style.display = on ? '' : 'none'; };
+  const ready = stage === 'ready';
+  document.getElementById('contact-device-desc').textContent = stage === 'busy' ? '확인 중입니다'
+    : stage === 'failed' ? '상태를 확인하지 못했습니다'
+    : !contactDevice ? '등록된 휴대폰 없음'
+    : contactDevice.lastAt ? '마지막 전송 ' + formatStamp(contactDevice.lastAt) : '등록됨 · 전송 기록 없음';
+  document.getElementById('contact-device-issue').textContent = contactDevice ? '다시 등록' : '휴대폰 등록';
+  show('contact-device-issue', ready);
+  show('contact-device-revoke', ready && contactDevice);
+  show('contact-device-check', stage === 'failed');
+  document.getElementById('contact-key').textContent = contactKey;
+  show('contact-key-area', contactKey);
+}
+function forgetContactKey() {
+  contactDeviceTurn++;
+  contactKey = '';
+  document.getElementById('contact-key').textContent = '';
+  document.getElementById('contact-key-area').style.display = 'none';
+}
+
+// signIn 이 참이면(단추를 눌렀을 때) 로그인이 만료된 경우 로그인을 거친 뒤 이어서 요청합니다. account 를 넘기면 그 계정일
+// 때만 요청합니다. 로그인하면서 계정이 바뀌면, 확인하지 않은 계정의 키를 바꾸게 되기 때문입니다.
+async function callContactDevice(action, signIn, account) {
+  const send = async () => {
+    const email = approvedEmail;
+    if (account !== undefined && account !== email) return { ok: false };
+    return Object.assign({ ok: false }, await callSheet(action, {}), { email });
+  };
+  const res = await send();
+  if (!signIn || res.error !== 'no-token') return res;
+  await ensureSignedIn();
+  return send();
+}
+async function loadContactDevice(signIn) {
+  forgetContactKey();
+  const turn = contactDeviceTurn;
+  contactDevice = null;
+  renderContactDevice('busy');
+  const res = await callContactDevice('deviceStatus', signIn);
+  if (turn !== contactDeviceTurn) return;
+  if (res.ok) { contactDevice = res.device || null; contactDeviceEmail = res.email; }
+  renderContactDevice(res.ok ? 'ready' : 'failed');
+}
+async function changeContactDevice(action) {
+  forgetContactKey();
+  const turn = contactDeviceTurn;
+  renderContactDevice('busy');
+  const res = await callContactDevice(action, true, contactDeviceEmail);
+  if (!res.ok) showToast('처리하지 못했습니다. 다시 시도하십시오');
+  if (res.ok && turn === contactDeviceTurn) {
+    contactDevice = res.device || null;
+    contactKey = res.key || '';
+    renderContactDevice('ready');
+  } else if (isVisible('settings-sheet')) loadContactDevice();
+}
+function issueContactDevice() {
+  if (!contactDevice) { changeContactDevice('deviceIssue'); return; }
+  showGenericConfirm('휴대폰을 다시 등록할까요? 이전에 등록한 휴대폰의 키는 사용할 수 없게 됩니다.', () => changeContactDevice('deviceIssue'));
+}
+function revokeContactDevice() {
+  showGenericConfirm('휴대폰 등록을 해제할까요? 해제하면 컨택이 자동으로 기록되지 않습니다.', () => changeContactDevice('deviceRevoke'));
+}
+function openContactApp() {
+  location.href = 'intent://register?key=' + encodeURIComponent(contactKey) + '#Intent;scheme=b2bccontact;package=com.b2bc.contact;end';
+}
+async function copyContactKey() {
+  if (await copyText(contactKey)) showToast('키를 복사했습니다');
+  else showLongToast('키를 복사하지 못했습니다. 표시된 키를 길게 눌러 직접 선택하십시오');
+}
+
 // ==================== MAP ====================
 let myLocationMarker = null;
 let myLocationCircle = null;
@@ -7228,6 +7327,7 @@ function openSheet(id, arg1, arg2, arg3) {
     document.getElementById('settings-remind-days').value = localStorage.getItem(REMIND_KEY) || '';
     renderFailedCount(saveQueue.state());
     renderThemeChoice();
+    loadContactDevice();
   }
 }
 
@@ -7250,6 +7350,7 @@ function openFromMore(id) {
 
 function closeSheet(id) {
   layerChanged();
+  if (id === 'settings-sheet') forgetContactKey();
   document.getElementById(id).classList.remove('open');
   const anyOpen = document.querySelectorAll('.bottom-sheet.open').length > 0;
   if (!anyOpen) document.getElementById('overlay').classList.remove('open');
@@ -7297,6 +7398,7 @@ function closeDailySheet() {
 
 function closeAllSheets() {
   layerChanged();
+  forgetContactKey();
   categoryDraft = null;
   document.querySelectorAll('.bottom-sheet').forEach(s => s.classList.remove('open'));
   document.getElementById('overlay').classList.remove('open');

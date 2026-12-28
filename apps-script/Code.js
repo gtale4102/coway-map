@@ -4,7 +4,8 @@
  * 인증 방식(2026-08 개편): 종전의 공유 토큰(SECRET_TOKEN) 한 개로 통과시키던 구조를 폐기하고,
  * 클라이언트(index.html)가 구글 로그인으로 받은 ID 토큰을 함께 보내면 이 서버가 그 토큰을
  * 검증한 뒤 승인된 계정만 통과시킨다. 승인 계정 목록은 코드가 아니라 스크립트 속성에 있다. 배포 자체는 "모든 사용자"로 열려 있고
- * 실제 접근 통제는 전적으로 이 파일의 verifyIdToken_ 이 담당한다.
+ * 실제 접근 통제는 이 파일의 두 함수가 담당한다. 구글 로그인으로 부르는 액션은 verifyIdToken_ 이, 컨택 자동 기록의
+ * 휴대폰이 부르는 액션 두 개(contactNumbers · contactAdd)는 전용 키를 확인하는 verifyDeviceKey_ 가 맡는다.
  *
  * 통신은 POST 하나로 통일했다. 브라우저에서 다른 도메인(map.b2bc-coway.com)으로부터 호출되는데,
  * Content-Type 을 text/plain 으로 보내면 CORS 사전 요청(preflight OPTIONS)이 발생하지 않아
@@ -47,6 +48,10 @@ function doPost(e) {
     var body = parseBody_(e);
     if (!body) return json_({ ok: false, error: 'invalid-body' });
 
+    // 휴대폰의 요청은 전용 키로만 확인합니다. 전용 키로는 이 두 액션만 부를 수 있습니다.
+    if (body.action === 'contactNumbers') return json_(handleContactNumbers_(body));
+    if (body.action === 'contactAdd') return json_(handleContactAdd_(body));
+
     var auth = verifyIdToken_(body.idToken);
     if (!auth.ok) {
       // reason 은 클라이언트가 재로그인 여부를 판단하는 용도이며 데이터는 일절 싣지 않는다.
@@ -75,6 +80,10 @@ function route_(body, email) {
     case 'save':      return handleFullSave_(body);
     case 'apply':     return handleApply_(body, email);
     case 'discard':   return handleDiscard_(body, email);
+    // 컨택 자동 기록에 쓸 내 휴대폰의 전용 키를 조회 · 발급 · 해제합니다.
+    case 'deviceStatus': return handleDeviceStatus_(email);
+    case 'deviceIssue':  return handleDeviceIssue_(email);
+    case 'deviceRevoke': return handleDeviceRevoke_(email);
     default:          return { ok: false, error: 'unknown-action' };
   }
 }
@@ -973,6 +982,216 @@ function handleFullSave_(params) {
     writeBlob_(getSheet_(), params.payload);
     return { ok: true };
   }, function () { return { ok: false, error: 'lock-timeout' }; });
+}
+
+// ── 컨택 자동 기록 ───────────────────────────────────────────────────────────
+// 휴대폰 앱이 통화와 문자를 하루 단위로 집계해 보내면 컨택 이력에 등록합니다. 휴대폰은 구글 로그인 대신 전용 키를 씁니다.
+//   전용 키 : 「기기 번호.비밀값」. 계정마다 1건이며, 스크립트 속성에는 변환한 값만 두고 원문은 어디에도 남기지 않습니다.
+//   번호    : 휴대폰에는 변환한 값만 보내고 휴대폰도 그 값으로 알립니다. 고객사명 · 담당자명 · 원래 번호는 주고받지 않습니다.
+//   이력    : 횟수 · 시간 · 건수는 「기타」 열의 auto 에 두고, 메모는 그 값으로 만듭니다.
+var CONTACT_DEVICE_PREFIX_ = 'CONTACT_DEVICE_', CONTACT_SCOPE_ = 'contact';
+var CONTACT_FIELDS_ = { call: ['calls', 'seconds'], sms: ['sent', 'received'] };
+var CONTACT_FIRST_DATE_ = '2000-01-01'; // 휴대폰에 남아 있는 기록을 처음부터 받습니다. 이보다 앞선 날짜는 시각이 기록되지 않은 자료로 봅니다
+var CONTACT_UPDATE_DAYS_ = 7;   // 이미 등록한 이력을 고치는 날짜의 범위
+var CONTACT_MAX_LINES_ = 3000;  // 한 요청의 줄 수
+var CONTACT_MAX_SAVES_ = 100;   // 한 요청에서 추가하거나 고치는 이력의 수
+
+// Apps Script 의 computeDigest 는 음수가 섞인 바이트를 돌려주므로 0 ~ 255 로 맞춘 뒤 바꿉니다.
+function hexOf_(bytes) {
+  var s = '';
+  for (var i = 0; i < bytes.length; i++) s += ('0' + (bytes[i] & 255).toString(16)).slice(-2);
+  return s;
+}
+function sha256Hex_(text) { return hexOf_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8)); }
+
+// 휴대폰 등록 정보: { email, keyHash, salt, scope, issuedAt, lastAt }
+function deviceProperty_(email) { return CONTACT_DEVICE_PREFIX_ + sha256Hex_(email).slice(0, 16); }
+function readDevice_(name) {
+  var raw = properties_().getProperty(name);
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch (err) { return null; }
+}
+function deviceView_(device) { return device ? { issuedAt: device.issuedAt, lastAt: device.lastAt } : null; }
+
+function handleDeviceStatus_(email) { return { ok: true, device: deviceView_(readDevice_(deviceProperty_(email))) }; }
+// 키를 새로 만듭니다. 이전 키는 덮어써져 사용할 수 없게 됩니다. 키 원문은 이 응답에만 실립니다.
+function handleDeviceIssue_(email) {
+  return withStorageLock_(function () {
+    var name = deviceProperty_(email), key = name.slice(CONTACT_DEVICE_PREFIX_.length) + '.' + Utilities.getUuid() + Utilities.getUuid();
+    var device = { email: email, keyHash: sha256Hex_(key), salt: Utilities.getUuid(), scope: [CONTACT_SCOPE_], issuedAt: new Date().toISOString(), lastAt: null };
+    properties_().setProperty(name, JSON.stringify(device));
+    return { ok: true, key: key, device: deviceView_(device) };
+  }, function () { return { ok: false, error: 'lock-timeout' }; });
+}
+function handleDeviceRevoke_(email) {
+  return withStorageLock_(function () {
+    properties_().deleteProperty(deviceProperty_(email));
+    return { ok: true, device: null };
+  }, function () { return { ok: false, error: 'lock-timeout' }; });
+}
+
+// 전용 키를 확인합니다. 맞으면 { name, device }, 아니면 null 입니다. 승인 계정에서 제외된 계정의 키와 승인 목록을 읽지
+// 못한 때에도 null 입니다.
+function verifyDeviceKey_(key) {
+  var m = typeof key === 'string' ? /^([0-9a-f]{16})\.[0-9a-f-]{72}$/.exec(key) : null;
+  if (!m) return null;
+  var name = CONTACT_DEVICE_PREFIX_ + m[1], device = readDevice_(name), allowed = allowedEmails_();
+  if (!device || device.keyHash !== sha256Hex_(key)) return null;
+  if (!Array.isArray(device.scope) || device.scope.indexOf(CONTACT_SCOPE_) === -1) return null;
+  if (!allowed || allowed.indexOf(device.email) === -1) return null;
+  return { name: name, device: device };
+}
+function deviceUnauthorized_() { return { ok: false, error: 'device-unauthorized' }; }
+
+// 새 방식의 자료를 구글 시트 API 로 읽습니다. 읽을 수 없으면 error 만 돌려줍니다.
+function readContactData_() {
+  try {
+    var ss = openSpreadsheet_(), info = readStorageInfo_(ss);
+    if (info.mode !== MODE_NEW_) return { error: 'save-blocked' };
+    return { ss: ss, info: info, tables: readTablesByApi_(ss.getId()) };
+  } catch (err) {
+    logError_('contact-read', err);
+    return { error: 'sheets-api' };
+  }
+}
+
+// 번호 정리 규칙의 원본입니다. 휴대폰 앱도 같은 확인 값으로 맞춥니다. 「담당자 연락처」 한 칸에서 쓸 수 있는 번호를 모두 꺼냅니다.
+//   010-1111-1111 → 01011111111 · +82 10-1111-1111 → 01011111111 · 02-000-0002 / 010-2222-2222 → 2개 · 내선 12 → 없음
+function contactPhones_(text) {
+  var out = [];
+  cellText_(text).split(/[,\/;\r\n]+/).forEach(function (part) {
+    var d = part.replace(/\D/g, '');
+    if (d.slice(0, 2) === '82') d = (d.charAt(2) === '0' ? '' : '0') + d.slice(2);
+    if ((/^\d{8,11}$/.test(d) || /^050\d{9}$/.test(d)) && out.indexOf(d) === -1) out.push(d);
+  });
+  return out;
+}
+// 사용 중인 고객사의 번호와 그 번호가 있는 고객사입니다. 휴지통 · 병합 · 영구 삭제된 고객사와 삭제된 주소는 제외합니다.
+function contactPhoneList_(tables) {
+  var list = [], found = Object.create(null);
+  Object.keys(tables.addr).forEach(function (id) {
+    var a = tables.addr[id];
+    if (a.gone || !Object.prototype.hasOwnProperty.call(tables.cust, a.cid) || tables.cust[a.cid].status !== StorageRules.LIVE) return;
+    contactPhones_(a.contactPhone).forEach(function (phone) {
+      var e = found[phone];
+      if (!e) { e = found[phone] = { phone: phone, cids: [] }; list.push(e); }
+      if (e.cids.indexOf(a.cid) === -1) e.cids.push(a.cid);
+    });
+  });
+  return list;
+}
+// 휴대폰과 주고받는 대조용 번호입니다.
+function contactMark_(device, phone) { return sha256Hex_(device.salt + ':' + phone); }
+
+// 대조용 번호 조회. 요청: { key }. 순서로 같은 고객사의 번호를 짐작할 수 없게 정렬해 보냅니다.
+function handleContactNumbers_(body) {
+  var auth = verifyDeviceKey_(body.key);
+  if (!auth) return deviceUnauthorized_();
+  var data = readContactData_();
+  if (data.error) return { ok: false, error: data.error };
+  var numbers = [], shared = [];
+  contactPhoneList_(data.tables).forEach(function (e) { (e.cids.length > 1 ? shared : numbers).push(contactMark_(auth.device, e.phone)); });
+  return { ok: true, salt: auth.device.salt, numbers: numbers.sort(), shared: shared.sort() };
+}
+
+// 하루 단위 집계 등록. 요청: { key, v: 1, days }
+function handleContactAdd_(body) {
+  if (!verifyDeviceKey_(body.key)) return deviceUnauthorized_();
+  if (body.v !== 1 || !Array.isArray(body.days) || body.days.length > CONTACT_MAX_LINES_) return { ok: false, error: 'invalid-request' };
+  return withStorageLock_(function () {
+    // 잠금을 기다리는 동안 해제하거나 다시 발급한 키가 아래의 lastAt 기록으로 되살아나지 않게 다시 확인합니다.
+    var auth = verifyDeviceKey_(body.key);
+    if (!auth) return deviceUnauthorized_();
+    var data = readContactData_();
+    if (data.error) return { ok: false, error: data.error };
+    var plan = planContacts_(data.tables, auth.device, body.days, koreaToday_());
+    if (plan.ops.length) {
+      var saved = saveRequest_(data.ss, data.info, 'server_' + Utilities.getUuid(), auth.device.email, plan.ops);
+      if (!saved.ok) return { ok: false, error: saved.error };
+    }
+    auth.device.lastAt = new Date().toISOString();
+    properties_().setProperty(auth.name, JSON.stringify(auth.device));
+    return { ok: true, added: plan.added, updated: plan.updated, skipped: plan.skipped, invalid: plan.invalid, more: plan.more, shared: plan.shared };
+  }, function () { return { ok: false, error: 'lock-timeout' }; });
+}
+
+function koreaToday_() { return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); }
+// 「YYYY-MM-DD」가 오늘부터 며칠 전인지 셉니다. 날짜가 아니면 null 입니다.
+function daysBefore_(date, today) {
+  var t = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date + 'T00:00:00Z') : NaN;
+  if (isNaN(t) || new Date(t).toISOString().slice(0, 10) !== date) return null;
+  return (Date.parse(today + 'T00:00:00Z') - t) / 86400000;
+}
+function validContactLine_(d, today) {
+  if (!d || typeof d.n !== 'string' || !/^[0-9a-f]{64}$/.test(d.n) || (d.type !== 'call' && d.type !== 'sms')) return false;
+  var before = daysBefore_(d.date, today), values = CONTACT_FIELDS_[d.type].map(function (f) { return d[f]; });
+  if (before === null || before < 0 || d.date < CONTACT_FIRST_DATE_) return false;
+  return values.every(function (v) { return Number.isSafeInteger(v) && v >= 0; }) && values[0] + values[1] >= 1;
+}
+
+// 받은 줄을 고객사 · 날짜 · 유형으로 묶어 추가하거나 고칠 이력을 정합니다. 모두 고객사 공용 이력으로 등록합니다. 주소의
+// 이력으로 등록하면, 엑셀로 내보낸 뒤 자동 기록이 생긴 주소가 가져오기에서 충돌로 표시됩니다.
+function planContacts_(tables, device, days, today) {
+  var plan = { ops: [], added: 0, updated: 0, skipped: 0, invalid: 0, more: false, shared: [] };
+  var phones = Object.create(null), logs = Object.create(null), holders = Object.create(null), seen = Object.create(null), byKey = Object.create(null), groups = [];
+  contactPhoneList_(tables).forEach(function (e) { phones[contactMark_(device, e.phone)] = e; });
+  // logs 는 고객사 · 날짜 · 유형마다 있는 이력, holders 는 이 계정의 자동 이력에 이미 들어간 번호와 그 고객사입니다.
+  Object.keys(tables.log).forEach(function (id) {
+    var r = tables.log[id], auto = r['x:auto'];
+    if (r.gone) return;
+    var key = [r.cid, r.date, r.type].join('\n');
+    (logs[key] = logs[key] || []).push(id);
+    if (r.by !== device.email || !auto || !Array.isArray(auto.numbers)) return;
+    auto.numbers.forEach(function (number) { var k = [number, r.date, r.type].join('\n'); (holders[k] = holders[k] || []).push(r.cid); });
+  });
+
+  days.forEach(function (d) {
+    var line = validContactLine_(d, today) ? [d.n, d.date, d.type].join('\n') : null;
+    if (line === null || seen[line]) { plan.invalid++; return; }
+    seen[line] = true;
+    var e = phones[d.n];
+    if (!e) return;
+    if (e.cids.length > 1) { if (plan.shared.indexOf(d.n) === -1) plan.shared.push(d.n); return; }
+    // 번호가 다른 고객사로 옮겨져도, 이미 등록한 기록을 새 고객사에 다시 등록하지 않습니다.
+    var cid = e.cids[0], number = e.number = e.number || sha256Hex_(e.phone).slice(0, 16);
+    if ((holders[[number, d.date, d.type].join('\n')] || []).some(function (x) { return x !== cid; })) return;
+    var key = [cid, d.date, d.type].join('\n'), g = byKey[key];
+    if (!g) { g = byKey[key] = { key: key, cid: cid, date: d.date, type: d.type, auto: { numbers: [] } }; groups.push(g); }
+    CONTACT_FIELDS_[d.type].forEach(function (f) { g.auto[f] = (g.auto[f] || 0) + d[f]; });
+    g.auto.numbers.push(number);
+  });
+
+  groups.sort(function (a, b) { return a.date === b.date ? 0 : a.date < b.date ? 1 : -1; }).forEach(function (g) {
+    var id = 'auto_' + sha256Hex_([g.cid, g.date, g.type, device.email].join('\n')), here = logs[g.key], op = null;
+    var held = Object.prototype.hasOwnProperty.call(tables.log, id) ? tables.log[id] : null;
+    // 계산한 번호를 다른 고객사의 이력이 쓰고 있으면(병합 등) 충돌이 나므로 건너뜁니다.
+    if (!here && !held) op = { t: 'log', k: 'add', id: id, row: { cid: g.cid, type: g.type, date: g.date, memo: contactMemo_(g.type, g.auto), 'x:auto': g.auto } };
+    if (here && here.indexOf(id) !== -1 && daysBefore_(g.date, today) <= CONTACT_UPDATE_DAYS_) op = contactUpdate_(id, held, g);
+    if (!op) { plan.skipped++; return; }
+    if (plan.ops.length >= CONTACT_MAX_SAVES_) { plan.more = true; return; }
+    plan.ops.push(op);
+    if (op.k === 'add') plan.added++; else plan.updated++;
+  });
+  return plan;
+}
+// 늘어난 값이 있을 때만 이력을 고칩니다. 휴대폰의 기록이 지워져도 줄이지 않고, 모르는 항목은 그대로 둡니다.
+function contactUpdate_(id, row, g) {
+  var auto = row['x:auto'], grown = false;
+  if (!auto || typeof auto !== 'object' || Array.isArray(auto)) return null;
+  var next = StorageRules.clone(auto);
+  CONTACT_FIELDS_[g.type].forEach(function (f) {
+    next[f] = Number(auto[f]) || 0;
+    if (g.auto[f] > next[f]) { next[f] = g.auto[f]; grown = true; }
+  });
+  if (!grown) return null;
+  next.numbers = Array.isArray(auto.numbers) ? auto.numbers.slice() : [];
+  g.auto.numbers.forEach(function (number) { if (next.numbers.indexOf(number) === -1) next.numbers.push(number); });
+  return { t: 'log', k: 'set', id: id, cid: g.cid, set: { 'x:auto': [auto, next], memo: [row.memo || null, contactMemo_(g.type, next)] } };
+}
+function contactMemo_(type, auto) {
+  var parts = type === 'call' ? [auto.calls + '회', Math.ceil(auto.seconds / 60) + '분']
+    : [auto.sent ? '발신 ' + auto.sent + '건' : '', auto.received ? '수신 ' + auto.received + '건' : ''].filter(Boolean);
+  return (type === 'call' ? '통화 ' : '문자 ') + parts.join(' · ') + ' (자동 기록)';
 }
 
 // ── 전환 도구(Migration.js)가 부르는 함수 ─────────────────────────────────────

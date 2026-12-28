@@ -1112,7 +1112,7 @@ const tests = {
     check('찾은 곳이 있음', found.length >= 4, found); same('순번과 정해진 색상뿐', [...new Set(found)].sort(), ['col', 'i']);
   },
   '25. 버전': async () => {
-    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v8.20');
+    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v8.30');
   },
   '26. 고객사명이 자바스크립트의 정해진 이름과 같음': async () => {
     const names = ['constructor', '일반1', '__proto__', 'constructor', 'toString', '일반2'], all = names.map((_, i) => 'c' + (i + 1));
@@ -1259,6 +1259,28 @@ const tests = {
       s.signIn('user1@example.com'); await W.run(5000); same('로그인하면 저장', [onServer(W, 'c1').memo, s.open('auth-screen')], ['공간 부족', false]); });
     await part('상태 표시를 누름', async () => { const { W, D, s } = await ready(); D.full = full; s.net = offline; await openEdit(W, s, 'c1'); s.set('f-memo', '먼저 저장'); s.tap('submitForm()'); await W.run(2000); s.run('closeAllSheets()'); s.login = null; await W.run(3700 * 1000); s.net = null; s.emit('online'); await W.run(3000);
       same('누르기 전', [s.open('auth-screen'), s.status()], [false, '기기에 기록하지 못함 · 로그인 필요 · 저장 대기 1건']); s.run('tapSaveStatus()'); same('누르면 로그인 화면이 열림', s.open('auth-screen'), true); s.signIn('user1@example.com'); await W.run(90000); same('로그인하면 저장', onServer(W, 'c1').memo, '먼저 저장'); });
+  },
+  '31. 컨택 이력의 소유자 선택': async () => {
+    const day = '2026-12-01', d = () => Object.assign(sample(), { customers: [customer(1, { logs: [log('p1', { date: day })] }), customer(2, { owner: '정열', logs: [log('q1', { date: day }), log('q2', { date: day })] })] });
+    const names = (s, id) => s.$(id).querySelectorAll('.log-row').map(r => ['더미1', '더미2'].find(n => r.textContent.includes(n)));
+    const seg = (s, p) => ['all', 'me', 'partner'].map(v => { const b = s.$(p + '-owner-' + v); return b.textContent + (b.classList.contains('on') ? '*' : ''); });
+    const daily = (s, id) => { s.run(id ? `openSheet('daily-sheet', '${id}', '더미')` : "openSheet('daily-sheet')"); s.set('daily-date-input', day); s.run('renderTodayLogs()'); };
+    for (const [user, first, mine, other] of [['태일', ['전체', '김태일*', '정열'], ['더미1'], ['더미2', '더미2']], ['정열', ['전체', '정열*', '김태일'], ['더미2', '더미2'], ['더미1']]]) await part(user, async () => {
+      const { s } = await ready(d(), { user });
+      for (const [screen, body, open] of [['history', 'history-body', () => s.run("openSheet('history-sheet')")], ['daily', 'today-logs', () => daily(s)]]) {
+        open(); same(`${user} ${screen} - 처음에는 로그인한 사람`, [seg(s, screen), names(s, body)], [first, mine]);
+        s.$(screen + '-owner-partner').click(); same(`${user} ${screen} - 상대방`, names(s, body), other);
+        s.$(screen + '-owner-all').click(); same(`${user} ${screen} - 전체`, [seg(s, screen)[0], names(s, body).length], ['전체*', 3]);
+        s.run('closeAllSheets()'); open(); same(`${user} ${screen} - 다시 열면 로그인한 사람`, [seg(s, screen), names(s, body)], [first, mine]); s.run('closeAllSheets()');
+      }
+      same(user + ' - 지도의 소유자 필터는 그대로', s.run('ownerFilter'), 'me');
+    });
+    await part('상대방의 고객사에 등록', async () => {
+      const { W, s } = await ready(d()); daily(s, 'c2'); s.run("selectLogType('visit')"); s.tap('submitDailyLog()'); await W.run(3000);
+      same('등록한 기록이 보이게 전체로 바뀜', [seg(s, 'daily')[0], names(s, 'today-logs').length], ['전체*', 4]); same('서버에 저장됨', onServer(W, 'c2').logs.length, 3);
+      s.run("closeAllSheets()"); daily(s, 'c1'); s.run("selectLogType('visit')"); s.tap('submitDailyLog()'); await W.run(3000); same('자기 고객사에 등록하면 선택을 유지', [seg(s, 'daily')[1], names(s, 'today-logs')], ['김태일*', ['더미1', '더미1']]);
+    });
+    await part('내려받는 파일', async () => { const { s } = await ready(d()); s.run("openSheet('history-sheet'); exportHistoryPDF()"); const t = s.download.text; same('선택한 소유자의 이력만 담고 이름을 표시', [t.includes('더미1'), t.includes('더미2'), t.includes('소유자: 김태일')], [true, false, true]); });
   },
   '30. 컨택 자동 기록의 휴대폰 등록': async () => {
     const desc = s => s.$('contact-device-desc').textContent, shows = s => ['check', 'issue', 'revoke'].filter(x => s.$('contact-device-' + x).style.display !== 'none').map(x => s.$('contact-device-' + x).textContent), open = async (W, s) => { s.run("openSheet('settings-sheet')"); await W.run(100); };

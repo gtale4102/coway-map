@@ -629,6 +629,8 @@ TESTS[36] = ['컨택 자동 기록 - 통화별 한마디', () => {
   const wrong = [[{ at: '9:00', text: '가' }], [{ at: '25:00:00', text: '가' }], [{ at: '09:00:00' }], [null], '가', Array(101).fill({ at: '09:00:00', text: '가' })].map(topics => Object.assign(P.call(1, 2, 1, 60), { topics }));
   same('어긋난 한마디가 든 줄은 등록하지 않음', counts(P.add(...wrong)), [true, 0, 0, 0, wrong.length, false]);
   P.add(call(3, 1, 60, ['10:00:00', '  더미\n줄바꿈  ' + '가'.repeat(200)], ['11:00:00', '  '])); same('줄바꿈을 없애고 100자까지, 빈 한마디는 제외', [get(3).auto.topics.length, get(3).auto.topics[0].text.length, get(3).memo.startsWith('더미 줄바꿈 가')], [1, 100, true]);
+  const many = h => Array.from({ length: 60 }, (_, i) => [h + ':' + String(i).padStart(2, '0') + ':00', '더미 ' + h + i]);
+  P.add(call(4, 1, 60, ...many('10'))); P.add(call(4, 1, 60, ...many('11'))); same('나누어 받아도 이력 1건에 100개까지, 먼저 있던 것을 남김', [get(4).auto.topics.length, get(4).auto.topics.filter(t => t.at.startsWith('10')).length, counts(P.add(call(4, 1, 60, ...many('11'))))], [100, 60, [true, 0, 0, 1, 0, false]]);
 }];
 TESTS[34] = ['컨택 자동 기록 - 전용 키의 권한', () => {
   const data = withPhones(); data.customers[1].addresses[1].contactPhone = PHONE(3); data.trash = [customer(8, { addresses: [addr('a8', { contactPhone: PHONE(8) })], deletedAt: '2026-12-20T00:00:00.000Z' })];

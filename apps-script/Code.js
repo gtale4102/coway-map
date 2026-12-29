@@ -993,7 +993,7 @@ var CONTACT_DEVICE_PREFIX_ = 'CONTACT_DEVICE_', CONTACT_SCOPE_ = 'contact';
 var CONTACT_FIELDS_ = { call: ['calls', 'seconds'], sms: ['sent', 'received'] };
 var CONTACT_FIRST_DATE_ = '2000-01-01'; // 휴대폰에 남아 있는 기록을 처음부터 받습니다. 이보다 앞선 날짜는 시각이 기록되지 않은 자료로 봅니다
 var CONTACT_UPDATE_DAYS_ = 7;   // 이미 등록한 이력의 횟수와 시간을 고치는 날짜의 범위. 한마디는 날짜와 관계없이 더합니다
-var CONTACT_MAX_TOPICS_ = 100, CONTACT_TOPIC_LENGTH_ = 100; // 한 줄에 담는 한마디의 수와 글자 수
+var CONTACT_MAX_TOPICS_ = 100, CONTACT_TOPIC_LENGTH_ = 100; // 이력 1건에 담는 한마디의 수와 글자 수. 시트 한 칸의 한도를 넘지 않게 합니다
 var CONTACT_MAX_LINES_ = 3000;  // 한 요청의 줄 수
 var CONTACT_MAX_SAVES_ = 100;   // 한 요청에서 추가하거나 고치는 이력의 수
 
@@ -1138,11 +1138,14 @@ function validTopics_(topics) {
   });
 }
 // 이미 있는 한마디에 받은 것을 합쳐 시각순으로 돌려줍니다. 같은 시각의 한마디는 받은 것으로 바꿉니다(다시 만든 한마디).
+// 합친 수가 한도를 넘으면 이미 있는 것을 남기고 나머지를 버립니다.
 function mergeTopics_(held, incoming) {
-  var byTime = Object.create(null);
+  var byTime = Object.create(null), count = 0;
   (Array.isArray(held) ? held : []).concat(incoming || []).forEach(function (t) {
     var text = t && typeof t.text === 'string' ? t.text.replace(/\s+/g, ' ').trim().slice(0, CONTACT_TOPIC_LENGTH_) : '';
-    if (text) byTime[t.at] = { at: t.at, text: text };
+    if (!text || (!byTime[t.at] && count >= CONTACT_MAX_TOPICS_)) return;
+    if (!byTime[t.at]) count++;
+    byTime[t.at] = { at: t.at, text: text };
   });
   return Object.keys(byTime).sort().map(function (at) { return byTime[at]; });
 }

@@ -614,6 +614,22 @@ TESTS[33] = ['컨택 자동 기록 - 늦은 통화의 반영', () => {
   const v = versionOf(s); same('값이 줄어도 그대로', [counts(P.add(P.call(1, 1, 1, 10))), versionOf(s)], [[true, 0, 0, 1, 0, false], v]);
   P.add(P.call(1, 1, 1, 999)); same('항목마다 큰 값', [get(1).auto.calls, get(1).auto.seconds, get(1).memo], [3, 999, '통화 3회 · 17분 (자동 기록)']);
 }];
+TESTS[36] = ['컨택 자동 기록 - 통화별 한마디', () => {
+  const s = newServer(withPhones()), P = new Phone(s), get = n => find(load(s), 'c1').logs.find(l => l.date === ago(n) && l.type === 'call');
+  const call = (n, calls, seconds, ...topics) => Object.assign(P.call(1, n, calls, seconds), topics.length ? { topics: topics.map(([at, text]) => ({ at, text })) } : {});
+  const A = ['09:00:00', '더미 견적을 요청함'], B = ['15:30:00', '더미 방문 날짜를 의논함'];
+  P.add(call(1, 1, 60, A), call(30, 1, 60)); same('새 이력의 메모', [get(1).memo, get(1).auto.topics], ['더미 견적을 요청함 · 통화 1회 · 1분 (자동 기록)', [{ at: A[0], text: A[1] }]]);
+  P.add(call(1, 2, 120, B, A)); same('같은 날의 다음 통화는 시각순으로 이음', get(1).memo, '더미 견적을 요청함 / 더미 방문 날짜를 의논함 · 통화 2회 · 2분 (자동 기록)');
+  same('같은 것을 다시 보내면 고치지 않음', counts(P.add(call(1, 2, 120, A, B))), [true, 0, 0, 1, 0, false]);
+  same('한마디가 없는 앞 버전의 앱이 보내도 남음', [counts(P.add(call(1, 3, 180))), get(1).memo], [[true, 0, 1, 0, 0, false], '더미 견적을 요청함 / 더미 방문 날짜를 의논함 · 통화 3회 · 3분 (자동 기록)']);
+  same('7일이 지나면 한마디만 더함', [counts(P.add(call(30, 5, 999, A))), get(30).memo, get(30).auto.calls], [[true, 0, 1, 0, 0, false], '더미 견적을 요청함 · 통화 1회 · 1분 (자동 기록)', 1]);
+  P.add(call(1, 3, 180, ['09:00:00', '더미 견적을 다시 보냄'])); same('다시 만든 한마디로 바꿈', get(1).memo, '더미 견적을 다시 보냄 / 더미 방문 날짜를 의논함 · 통화 3회 · 3분 (자동 기록)');
+  const d = new Device(s); d.save(x => { find(x, 'c1').logs.find(l => l.date === ago(1)).memo = '직접 고친 메모'; });
+  P.add(call(1, 4, 240, ['18:00:00', '더미 설치를 확인함'])); same('직접 고친 메모는 그대로 두고 값은 보관', [get(1).memo, get(1).auto.calls, get(1).auto.topics.length], ['직접 고친 메모', 4, 3]);
+  const wrong = [[{ at: '9:00', text: '가' }], [{ at: '25:00:00', text: '가' }], [{ at: '09:00:00' }], [null], '가', Array(101).fill({ at: '09:00:00', text: '가' })].map(topics => Object.assign(P.call(1, 2, 1, 60), { topics }));
+  same('어긋난 한마디가 든 줄은 등록하지 않음', counts(P.add(...wrong)), [true, 0, 0, 0, wrong.length, false]);
+  P.add(call(3, 1, 60, ['10:00:00', '  더미\n줄바꿈  ' + '가'.repeat(200)], ['11:00:00', '  '])); same('줄바꿈을 없애고 100자까지, 빈 한마디는 제외', [get(3).auto.topics.length, get(3).auto.topics[0].text.length, get(3).memo.startsWith('더미 줄바꿈 가')], [1, 100, true]);
+}];
 TESTS[34] = ['컨택 자동 기록 - 전용 키의 권한', () => {
   const data = withPhones(); data.customers[1].addresses[1].contactPhone = PHONE(3); data.trash = [customer(8, { addresses: [addr('a8', { contactPhone: PHONE(8) })], deletedAt: '2026-12-20T00:00:00.000Z' })];
   const s = newServer(data), P = new Phone(s), NO = { ok: false, error: 'device-unauthorized' }, both = (key) => [P.ask('contactNumbers', {}, key), P.ask('contactAdd', { v: 1, days: [] }, key)], KEY = Object.keys(s.properties).find(k => k.startsWith('CONTACT_DEVICE_'));

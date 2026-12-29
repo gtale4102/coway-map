@@ -988,11 +988,12 @@ function handleFullSave_(params) {
 // 휴대폰 앱이 통화와 문자를 하루 단위로 집계해 보내면 컨택 이력에 등록합니다. 휴대폰은 구글 로그인 대신 전용 키를 씁니다.
 //   전용 키 : 「기기 번호.비밀값」. 계정마다 1건이며, 스크립트 속성에는 변환한 값만 두고 원문은 어디에도 남기지 않습니다.
 //   번호    : 휴대폰에는 변환한 값만 보내고 휴대폰도 그 값으로 알립니다. 고객사명 · 담당자명 · 원래 번호는 주고받지 않습니다.
-//   이력    : 횟수 · 시간 · 건수는 「기타」 열의 auto 에 두고, 메모는 그 값으로 만듭니다.
+//   이력    : 횟수 · 시간 · 건수와 통화별 한마디(topics)는 「기타」 열의 auto 에 두고, 메모는 그 값으로 만듭니다.
 var CONTACT_DEVICE_PREFIX_ = 'CONTACT_DEVICE_', CONTACT_SCOPE_ = 'contact';
 var CONTACT_FIELDS_ = { call: ['calls', 'seconds'], sms: ['sent', 'received'] };
 var CONTACT_FIRST_DATE_ = '2000-01-01'; // 휴대폰에 남아 있는 기록을 처음부터 받습니다. 이보다 앞선 날짜는 시각이 기록되지 않은 자료로 봅니다
-var CONTACT_UPDATE_DAYS_ = 7;   // 이미 등록한 이력을 고치는 날짜의 범위
+var CONTACT_UPDATE_DAYS_ = 7;   // 이미 등록한 이력의 횟수와 시간을 고치는 날짜의 범위. 한마디는 날짜와 관계없이 더합니다
+var CONTACT_MAX_TOPICS_ = 100, CONTACT_TOPIC_LENGTH_ = 100; // 한 줄에 담는 한마디의 수와 글자 수
 var CONTACT_MAX_LINES_ = 3000;  // 한 요청의 줄 수
 var CONTACT_MAX_SAVES_ = 100;   // 한 요청에서 추가하거나 고치는 이력의 수
 
@@ -1125,8 +1126,25 @@ function daysBefore_(date, today) {
 function validContactLine_(d, today) {
   if (!d || typeof d.n !== 'string' || !/^[0-9a-f]{64}$/.test(d.n) || (d.type !== 'call' && d.type !== 'sms')) return false;
   var before = daysBefore_(d.date, today), values = CONTACT_FIELDS_[d.type].map(function (f) { return d[f]; });
-  if (before === null || before < 0 || d.date < CONTACT_FIRST_DATE_) return false;
+  if (before === null || before < 0 || d.date < CONTACT_FIRST_DATE_ || !validTopics_(d.topics)) return false;
   return values.every(function (v) { return Number.isSafeInteger(v) && v >= 0; }) && values[0] + values[1] >= 1;
+}
+
+// 한마디는 없어도 됩니다. 있으면 [{ at: '시:분:초', text }] 입니다. at 은 통화를 시작한 시각이며 한마디를 구분하는 번호로 씁니다.
+function validTopics_(topics) {
+  if (topics === undefined) return true;
+  return Array.isArray(topics) && topics.length <= CONTACT_MAX_TOPICS_ && topics.every(function (t) {
+    return t && typeof t.text === 'string' && typeof t.at === 'string' && /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(t.at);
+  });
+}
+// 이미 있는 한마디에 받은 것을 합쳐 시각순으로 돌려줍니다. 같은 시각의 한마디는 받은 것으로 바꿉니다(다시 만든 한마디).
+function mergeTopics_(held, incoming) {
+  var byTime = Object.create(null);
+  (Array.isArray(held) ? held : []).concat(incoming || []).forEach(function (t) {
+    var text = t && typeof t.text === 'string' ? t.text.replace(/\s+/g, ' ').trim().slice(0, CONTACT_TOPIC_LENGTH_) : '';
+    if (text) byTime[t.at] = { at: t.at, text: text };
+  });
+  return Object.keys(byTime).sort().map(function (at) { return byTime[at]; });
 }
 
 // 받은 줄을 고객사 · 날짜 · 유형으로 묶어 추가하거나 고칠 이력을 정합니다. 모두 고객사 공용 이력으로 등록합니다. 주소의
@@ -1159,6 +1177,8 @@ function planContacts_(tables, device, days, today) {
     if (!g) { g = byKey[key] = { key: key, cid: cid, date: d.date, type: d.type, auto: { numbers: [] } }; groups.push(g); }
     CONTACT_FIELDS_[d.type].forEach(function (f) { g.auto[f] = (g.auto[f] || 0) + d[f]; });
     g.auto.numbers.push(number);
+    var topics = mergeTopics_(g.auto.topics, d.topics);
+    if (topics.length) g.auto.topics = topics;
   });
 
   groups.sort(function (a, b) { return a.date === b.date ? 0 : a.date < b.date ? 1 : -1; }).forEach(function (g) {
@@ -1166,7 +1186,7 @@ function planContacts_(tables, device, days, today) {
     var held = Object.prototype.hasOwnProperty.call(tables.log, id) ? tables.log[id] : null;
     // 계산한 번호를 다른 고객사의 이력이 쓰고 있으면(병합 등) 충돌이 나므로 건너뜁니다.
     if (!here && !held) op = { t: 'log', k: 'add', id: id, row: { cid: g.cid, type: g.type, date: g.date, memo: contactMemo_(g.type, g.auto), 'x:auto': g.auto } };
-    if (here && here.indexOf(id) !== -1 && daysBefore_(g.date, today) <= CONTACT_UPDATE_DAYS_) op = contactUpdate_(id, held, g);
+    if (here && here.indexOf(id) !== -1) op = contactUpdate_(id, held, g, daysBefore_(g.date, today) <= CONTACT_UPDATE_DAYS_);
     if (!op) { plan.skipped++; return; }
     if (plan.ops.length >= CONTACT_MAX_SAVES_) { plan.more = true; return; }
     plan.ops.push(op);
@@ -1174,24 +1194,30 @@ function planContacts_(tables, device, days, today) {
   });
   return plan;
 }
-// 늘어난 값이 있을 때만 이력을 고칩니다. 휴대폰의 기록이 지워져도 줄이지 않고, 모르는 항목은 그대로 둡니다.
-function contactUpdate_(id, row, g) {
+// 늘어난 값이나 새 한마디가 있을 때만 이력을 고칩니다. 휴대폰의 기록이 지워져도 줄이지 않고, 모르는 항목은 그대로 둡니다.
+// 메모는 서버가 만든 그대로일 때만 새로 씁니다. 사람이 고친 메모는 그대로 두고 값만 보관합니다.
+function contactUpdate_(id, row, g, recent) {
   var auto = row['x:auto'], grown = false;
   if (!auto || typeof auto !== 'object' || Array.isArray(auto)) return null;
   var next = StorageRules.clone(auto);
-  CONTACT_FIELDS_[g.type].forEach(function (f) {
+  if (recent) CONTACT_FIELDS_[g.type].forEach(function (f) {
     next[f] = Number(auto[f]) || 0;
     if (g.auto[f] > next[f]) { next[f] = g.auto[f]; grown = true; }
   });
-  if (!grown) return null;
+  var topics = mergeTopics_(auto.topics, g.auto.topics), added = JSON.stringify(topics) !== JSON.stringify(mergeTopics_(auto.topics));
+  if (!grown && !added) return null;
+  if (added) next.topics = topics;
   next.numbers = Array.isArray(auto.numbers) ? auto.numbers.slice() : [];
   g.auto.numbers.forEach(function (number) { if (next.numbers.indexOf(number) === -1) next.numbers.push(number); });
-  return { t: 'log', k: 'set', id: id, cid: g.cid, set: { 'x:auto': [auto, next], memo: [row.memo || null, contactMemo_(g.type, next)] } };
+  var set = { 'x:auto': [auto, next] };
+  if (row.memo === contactMemo_(g.type, auto)) set.memo = [row.memo, contactMemo_(g.type, next)];
+  return { t: 'log', k: 'set', id: id, cid: g.cid, set: set };
 }
 function contactMemo_(type, auto) {
   var parts = type === 'call' ? [auto.calls + '회', Math.ceil(auto.seconds / 60) + '분']
     : [auto.sent ? '발신 ' + auto.sent + '건' : '', auto.received ? '수신 ' + auto.received + '건' : ''].filter(Boolean);
-  return (type === 'call' ? '통화 ' : '문자 ') + parts.join(' · ') + ' (자동 기록)';
+  var topics = mergeTopics_(auto.topics).map(function (t) { return t.text; }).join(' / ');
+  return (topics ? topics + ' · ' : '') + (type === 'call' ? '통화 ' : '문자 ') + parts.join(' · ') + ' (자동 기록)';
 }
 
 // ── 전환 도구(Migration.js)가 부르는 함수 ─────────────────────────────────────

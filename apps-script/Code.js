@@ -75,7 +75,7 @@ function route_(body, email) {
     // 시트를 열지 않는 것도 의도된 것이다 - 인증 관문이 데이터 저장소 상태에 묶이면
     // 시트 이름 변경·권한 문제만으로 로그인 자체가 막힌다.
     case 'ping':      return { ok: true, email: email };
-    case 'load':      return handleLoad_();
+    case 'load':      return handleLoad_(email);
     case 'appendLog': return handleAppendLog_(body, email);
     case 'save':      return handleFullSave_(body);
     case 'apply':     return handleApply_(body, email);
@@ -411,7 +411,7 @@ function parseTable_(t, values) {
 // 새 방식의 자료는 구글 시트 API 로 여섯 탭을 한 번에 읽습니다. 탭마다 따로 읽으면 부르는 횟수만큼 느려지기 때문입니다.
 // 그 API 를 쓸 수 없거나 오류가 나면 SpreadsheetApp 으로 읽어 같은 자료를 돌려줍니다. 문자발송도 이 조회를 쓰므로,
 // 저장을 위해 켠 기능의 문제로 조회까지 막히지 않게 하기 위함입니다.
-function handleLoad_() {
+function handleLoad_(email) {
   var ss = openSpreadsheet_(), reader = apiReader_(ss.getId()), info;
   try {
     info = reader.info();
@@ -421,7 +421,7 @@ function handleLoad_() {
     info = reader.info();
   }
   if (info.mode === MODE_OLD_) return loadOld_(getSheet_());
-  if (info.mode === MODE_NEW_) return loadNew_(ss, info, reader);
+  if (info.mode === MODE_NEW_) return loadNew_(ss, info, reader, email);
   return { ok: false, error: 'corrupt-data' };
 }
 function apiReader_(id) {
@@ -458,7 +458,7 @@ function readTablesBySheet_(ss) {
 
 // 잠금 없이 읽으므로, 읽기 전후의 전체 버전을 비교해 도중에 저장이 끼어들었으면 다시 읽습니다. 3회 모두 다르면
 // 문자발송이 이미 알고 있는 corrupt-data 로 답합니다. 버전 · 여섯 탭 · 버전의 순서로 따로 읽어야 비교에 뜻이 있습니다.
-function loadNew_(ss, before, reader) {
+function loadNew_(ss, before, reader, email) {
   for (var attempt = 0; attempt < 3; attempt++) {
     try {
       if (attempt > 0) {
@@ -471,8 +471,9 @@ function loadNew_(ss, before, reader) {
       reader.refresh();
       var after = reader.info();
       if (after.mode !== before.mode || after.version !== before.version) continue;
+      var data = StorageRules.assemble(tables);
       return {
-        ok: true, data: StorageRules.assemble(tables),
+        ok: true, data: data, loggers: loggersOf_(data, tables.log, email),
         storageMode: before.mode, version: before.version, ruleVersion: STORAGE_RULE_VERSION, halted: haltedForLoad_()
       };
     } catch (err) {
@@ -486,6 +487,15 @@ function loadNew_(ss, before, reader) {
     }
   }
   return { ok: false, error: 'corrupt-data' };
+}
+// 이력을 등록한 사람을 고객사마다 글자로 표시합니다. data 의 이력과 같은 순서이며 m 은 조회한 계정, o 는 다른 계정, - 는 등록한 계정이
+// 적혀 있지 않은 이전 이력입니다. 저장할 자료와 섞이지 않게 data 밖에 두고, 계정의 이메일은 보내지 않습니다.
+function loggersOf_(data, rows, email) {
+  var out = {};
+  data.customers.concat(data.trash).forEach(function (c) {
+    if (c.logs.length) out[c.id] = c.logs.map(function (l) { var by = rows[l.id].by; return !by ? '-' : by === email ? 'm' : 'o'; }).join('');
+  });
+  return out;
 }
 // 저장 중단 여부를 읽지 못해도 조회는 막지 않습니다. 이때는 null(알 수 없음)입니다.
 function haltedForLoad_() { try { return isHalted_(); } catch (err) { return null; } }
@@ -985,14 +995,16 @@ function handleFullSave_(params) {
 }
 
 // ── 컨택 자동 기록 ───────────────────────────────────────────────────────────
-// 휴대폰 앱이 통화와 문자를 하루 단위로 집계해 보내면 컨택 이력에 등록합니다. 휴대폰은 구글 로그인 대신 전용 키를 씁니다.
+// 휴대폰 앱이 통화와 문자와 카카오톡을 하루 단위로 집계해 보내면 컨택 이력에 등록합니다. 휴대폰은 구글 로그인 대신 전용 키를 씁니다.
 //   전용 키 : 「기기 번호.비밀값」. 계정마다 1건이며, 스크립트 속성에는 변환한 값만 두고 원문은 어디에도 남기지 않습니다.
 //   번호    : 휴대폰에는 변환한 값만 보내고 휴대폰도 그 값으로 알립니다. 고객사명 · 담당자명 · 원래 번호는 주고받지 않습니다.
-//   이력    : 횟수 · 시간 · 건수는 「기타」 열의 auto 에 두고, 메모는 그 값으로 만듭니다.
+//   이력    : 횟수 · 시간 · 건수와 통화별 한마디(topics)는 「기타」 열의 auto 에 두고, 메모는 그 값으로 만듭니다.
 var CONTACT_DEVICE_PREFIX_ = 'CONTACT_DEVICE_', CONTACT_SCOPE_ = 'contact';
-var CONTACT_FIELDS_ = { call: ['calls', 'seconds'], sms: ['sent', 'received'] };
+var CONTACT_FIELDS_ = { call: ['calls', 'seconds'], sms: ['sent', 'received', 'kakao'] };
+var CONTACT_OPTIONAL_ = ['kakao']; // 없어도 되는 항목입니다. 카카오톡이 없는 날과 카카오톡을 보내지 않는 앞 버전의 앱은 이 항목을 보내지 않습니다
 var CONTACT_FIRST_DATE_ = '2000-01-01'; // 휴대폰에 남아 있는 기록을 처음부터 받습니다. 이보다 앞선 날짜는 시각이 기록되지 않은 자료로 봅니다
-var CONTACT_UPDATE_DAYS_ = 7;   // 이미 등록한 이력을 고치는 날짜의 범위
+var CONTACT_UPDATE_DAYS_ = 7;   // 이미 등록한 이력의 횟수와 시간을 고치는 날짜의 범위. 한마디는 날짜와 관계없이 더합니다
+var CONTACT_MAX_TOPICS_ = 100, CONTACT_TOPIC_LENGTH_ = 100; // 이력 1건에 담는 한마디의 수와 글자 수. 시트 한 칸의 한도를 넘지 않게 합니다
 var CONTACT_MAX_LINES_ = 3000;  // 한 요청의 줄 수
 var CONTACT_MAX_SAVES_ = 100;   // 한 요청에서 추가하거나 고치는 이력의 수
 
@@ -1124,9 +1136,29 @@ function daysBefore_(date, today) {
 }
 function validContactLine_(d, today) {
   if (!d || typeof d.n !== 'string' || !/^[0-9a-f]{64}$/.test(d.n) || (d.type !== 'call' && d.type !== 'sms')) return false;
-  var before = daysBefore_(d.date, today), values = CONTACT_FIELDS_[d.type].map(function (f) { return d[f]; });
-  if (before === null || before < 0 || d.date < CONTACT_FIRST_DATE_) return false;
-  return values.every(function (v) { return Number.isSafeInteger(v) && v >= 0; }) && values[0] + values[1] >= 1;
+  var before = daysBefore_(d.date, today), values = CONTACT_FIELDS_[d.type].map(function (f) { return d[f] === undefined && CONTACT_OPTIONAL_.indexOf(f) !== -1 ? 0 : d[f]; });
+  if (before === null || before < 0 || d.date < CONTACT_FIRST_DATE_ || !validTopics_(d.topics)) return false;
+  return values.every(function (v) { return Number.isSafeInteger(v) && v >= 0; }) && values.some(function (v) { return v > 0; });
+}
+
+// 한마디는 없어도 됩니다. 있으면 [{ at: '시:분:초', text }] 입니다. at 은 통화를 시작한 시각이며 한마디를 구분하는 번호로 씁니다.
+function validTopics_(topics) {
+  if (topics === undefined) return true;
+  return Array.isArray(topics) && topics.length <= CONTACT_MAX_TOPICS_ && topics.every(function (t) {
+    return t && typeof t.text === 'string' && typeof t.at === 'string' && /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(t.at);
+  });
+}
+// 이미 있는 한마디에 받은 것을 합쳐 시각순으로 돌려줍니다. 같은 시각의 한마디는 받은 것으로 바꿉니다(다시 만든 한마디).
+// 합친 수가 한도를 넘으면 이미 있는 것을 남기고 나머지를 버립니다.
+function mergeTopics_(held, incoming) {
+  var byTime = Object.create(null), count = 0;
+  (Array.isArray(held) ? held : []).concat(incoming || []).forEach(function (t) {
+    var text = t && typeof t.text === 'string' ? t.text.replace(/\s+/g, ' ').trim().slice(0, CONTACT_TOPIC_LENGTH_) : '';
+    if (!text || (!byTime[t.at] && count >= CONTACT_MAX_TOPICS_)) return;
+    if (!byTime[t.at]) count++;
+    byTime[t.at] = { at: t.at, text: text };
+  });
+  return Object.keys(byTime).sort().map(function (at) { return byTime[at]; });
 }
 
 // 받은 줄을 고객사 · 날짜 · 유형으로 묶어 추가하거나 고칠 이력을 정합니다. 모두 고객사 공용 이력으로 등록합니다. 주소의
@@ -1135,12 +1167,13 @@ function planContacts_(tables, device, days, today) {
   var plan = { ops: [], added: 0, updated: 0, skipped: 0, invalid: 0, more: false, shared: [] };
   var phones = Object.create(null), logs = Object.create(null), holders = Object.create(null), seen = Object.create(null), byKey = Object.create(null), groups = [];
   contactPhoneList_(tables).forEach(function (e) { phones[contactMark_(device, e.phone)] = e; });
-  // logs 는 고객사 · 날짜 · 유형마다 있는 이력, holders 는 이 계정의 자동 이력에 이미 들어간 번호와 그 고객사입니다.
+  // logs 는 고객사 · 날짜 · 유형마다 있는 이 계정의 이력입니다. 다른 계정의 이력은 서로 영향을 주지 않게 보지 않고, 계정이
+  // 적혀 있지 않은 이력은 누구의 것인지 알 수 없어 중복 등록을 막기 위해 함께 봅니다. holders 는 이 계정의 자동 이력에 이미 들어간 번호와 그 고객사입니다.
   Object.keys(tables.log).forEach(function (id) {
     var r = tables.log[id], auto = r['x:auto'];
     if (r.gone) return;
     var key = [r.cid, r.date, r.type].join('\n');
-    (logs[key] = logs[key] || []).push(id);
+    if (!r.by || r.by === device.email) (logs[key] = logs[key] || []).push(id);
     if (r.by !== device.email || !auto || !Array.isArray(auto.numbers)) return;
     auto.numbers.forEach(function (number) { var k = [number, r.date, r.type].join('\n'); (holders[k] = holders[k] || []).push(r.cid); });
   });
@@ -1157,8 +1190,10 @@ function planContacts_(tables, device, days, today) {
     if ((holders[[number, d.date, d.type].join('\n')] || []).some(function (x) { return x !== cid; })) return;
     var key = [cid, d.date, d.type].join('\n'), g = byKey[key];
     if (!g) { g = byKey[key] = { key: key, cid: cid, date: d.date, type: d.type, auto: { numbers: [] } }; groups.push(g); }
-    CONTACT_FIELDS_[d.type].forEach(function (f) { g.auto[f] = (g.auto[f] || 0) + d[f]; });
+    CONTACT_FIELDS_[d.type].forEach(function (f) { if (d[f] !== undefined) g.auto[f] = (g.auto[f] || 0) + d[f]; });
     g.auto.numbers.push(number);
+    var topics = mergeTopics_(g.auto.topics, d.topics);
+    if (topics.length) g.auto.topics = topics;
   });
 
   groups.sort(function (a, b) { return a.date === b.date ? 0 : a.date < b.date ? 1 : -1; }).forEach(function (g) {
@@ -1166,7 +1201,7 @@ function planContacts_(tables, device, days, today) {
     var held = Object.prototype.hasOwnProperty.call(tables.log, id) ? tables.log[id] : null;
     // 계산한 번호를 다른 고객사의 이력이 쓰고 있으면(병합 등) 충돌이 나므로 건너뜁니다.
     if (!here && !held) op = { t: 'log', k: 'add', id: id, row: { cid: g.cid, type: g.type, date: g.date, memo: contactMemo_(g.type, g.auto), 'x:auto': g.auto } };
-    if (here && here.indexOf(id) !== -1 && daysBefore_(g.date, today) <= CONTACT_UPDATE_DAYS_) op = contactUpdate_(id, held, g);
+    if (here && here.indexOf(id) !== -1) op = contactUpdate_(id, held, g, daysBefore_(g.date, today) <= CONTACT_UPDATE_DAYS_);
     if (!op) { plan.skipped++; return; }
     if (plan.ops.length >= CONTACT_MAX_SAVES_) { plan.more = true; return; }
     plan.ops.push(op);
@@ -1174,24 +1209,32 @@ function planContacts_(tables, device, days, today) {
   });
   return plan;
 }
-// 늘어난 값이 있을 때만 이력을 고칩니다. 휴대폰의 기록이 지워져도 줄이지 않고, 모르는 항목은 그대로 둡니다.
-function contactUpdate_(id, row, g) {
+// 늘어난 값이나 새 한마디가 있을 때만 이력을 고칩니다. 휴대폰의 기록이 지워져도 줄이지 않고, 모르는 항목은 그대로 둡니다.
+// 메모는 서버가 만든 그대로일 때만 새로 씁니다. 사람이 고친 메모는 그대로 두고 값만 보관합니다.
+function contactUpdate_(id, row, g, recent) {
   var auto = row['x:auto'], grown = false;
   if (!auto || typeof auto !== 'object' || Array.isArray(auto)) return null;
   var next = StorageRules.clone(auto);
-  CONTACT_FIELDS_[g.type].forEach(function (f) {
+  if (recent) CONTACT_FIELDS_[g.type].forEach(function (f) {
+    if (g.auto[f] === undefined) return;
     next[f] = Number(auto[f]) || 0;
     if (g.auto[f] > next[f]) { next[f] = g.auto[f]; grown = true; }
   });
-  if (!grown) return null;
+  var topics = mergeTopics_(auto.topics, g.auto.topics), added = JSON.stringify(topics) !== JSON.stringify(mergeTopics_(auto.topics));
+  if (!grown && !added) return null;
+  if (added) next.topics = topics;
   next.numbers = Array.isArray(auto.numbers) ? auto.numbers.slice() : [];
   g.auto.numbers.forEach(function (number) { if (next.numbers.indexOf(number) === -1) next.numbers.push(number); });
-  return { t: 'log', k: 'set', id: id, cid: g.cid, set: { 'x:auto': [auto, next], memo: [row.memo || null, contactMemo_(g.type, next)] } };
+  var set = { 'x:auto': [auto, next] };
+  if (row.memo === contactMemo_(g.type, auto)) set.memo = [row.memo, contactMemo_(g.type, next)];
+  return { t: 'log', k: 'set', id: id, cid: g.cid, set: set };
 }
 function contactMemo_(type, auto) {
-  var parts = type === 'call' ? [auto.calls + '회', Math.ceil(auto.seconds / 60) + '분']
-    : [auto.sent ? '발신 ' + auto.sent + '건' : '', auto.received ? '수신 ' + auto.received + '건' : ''].filter(Boolean);
-  return (type === 'call' ? '통화 ' : '문자 ') + parts.join(' · ') + ' (자동 기록)';
+  var texts = [auto.sent ? '발신 ' + auto.sent + '건' : '', auto.received ? '수신 ' + auto.received + '건' : ''].filter(Boolean).join(' · ');
+  var total = type === 'call' ? '통화 ' + auto.calls + '회 · ' + Math.ceil(auto.seconds / 60) + '분'
+    : [texts ? '문자 ' + texts : '', auto.kakao ? '카톡 ' + auto.kakao + '건' : ''].filter(Boolean).join(' · ');
+  var topics = mergeTopics_(auto.topics).map(function (t) { return t.text; }).join(' / ');
+  return (topics ? topics + ' · ' : '') + total + ' (자동 기록)';
 }
 
 // ── 전환 도구(Migration.js)가 부르는 함수 ─────────────────────────────────────

@@ -1067,7 +1067,7 @@ const tests = {
   '24-5. 내려받는 이력 파일': async () => {
     const d = sample(); d.customers = [customer(1, { name: '이름1' + ODD, logs: [log('l1', { date: '2026-12-' + ODD, memo: '이력' + ODD })] })]; const { s } = await ready(d); s.run('exportHistoryPDF()');
     const page = asPage(s, s.download.text), cells = page.querySelectorAll('td').map(t => t.textContent);
-    same('줄 수', page.querySelectorAll('tr').length, 2); has('고객사명', page.querySelectorAll('.company-name').map(x => x.textContent).join(), '이름1' + ODD + ' (1건)'); same('날짜', cells[0], '2026-12-' + ODD); same('메모', cells[2], '이력' + ODD);
+    same('줄 수', page.querySelectorAll('tr').length, 2); has('고객사명', page.querySelectorAll('.company-name').map(x => x.textContent).join(), '이름1' + ODD + ' (1건)'); same('날짜', cells[0], '2026-12-' + ODD); same('메모', cells[3], '이력' + ODD);
     same('태그가 생기지 않음', page.querySelectorAll('b').length, 0); check('두 번 바꾸지 않음', !TWICE.test(page.textContent), page.textContent.slice(-300));
   },
   '24-6. 엑셀 미리보기': async () => {
@@ -1112,7 +1112,7 @@ const tests = {
     check('찾은 곳이 있음', found.length >= 4, found); same('순번과 정해진 색상뿐', [...new Set(found)].sort(), ['col', 'i']);
   },
   '25. 버전': async () => {
-    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v8.30');
+    const { s } = await ready(); s.run("openSheet('settings-sheet')"); same('설정 화면의 버전', s.$('settings-sheet').querySelectorAll('.sheet-title')[0].textContent, '설정 v8.40');
   },
   '26. 고객사명이 자바스크립트의 정해진 이름과 같음': async () => {
     const names = ['constructor', '일반1', '__proto__', 'constructor', 'toString', '일반2'], all = names.map((_, i) => 'c' + (i + 1));
@@ -1260,27 +1260,31 @@ const tests = {
     await part('상태 표시를 누름', async () => { const { W, D, s } = await ready(); D.full = full; s.net = offline; await openEdit(W, s, 'c1'); s.set('f-memo', '먼저 저장'); s.tap('submitForm()'); await W.run(2000); s.run('closeAllSheets()'); s.login = null; await W.run(3700 * 1000); s.net = null; s.emit('online'); await W.run(3000);
       same('누르기 전', [s.open('auth-screen'), s.status()], [false, '기기에 기록하지 못함 · 로그인 필요 · 저장 대기 1건']); s.run('tapSaveStatus()'); same('누르면 로그인 화면이 열림', s.open('auth-screen'), true); s.signIn('user1@example.com'); await W.run(90000); same('로그인하면 저장', onServer(W, 'c1').memo, '먼저 저장'); });
   },
-  '31. 컨택 이력의 소유자 선택': async () => {
-    const day = '2026-12-01', d = () => Object.assign(sample(), { customers: [customer(1, { logs: [log('p1', { date: day })] }), customer(2, { owner: '정열', logs: [log('q1', { date: day }), log('q2', { date: day })] })] });
-    const names = (s, id) => s.$(id).querySelectorAll('.log-row').map(r => ['더미1', '더미2'].find(n => r.textContent.includes(n)));
-    const seg = (s, p) => ['all', 'me', 'partner'].map(v => { const b = s.$(p + '-owner-' + v); return b.textContent + (b.classList.contains('on') ? '*' : ''); });
+  '31. 첫 화면의 선택을 따르는 컨택 이력': async () => {
+    const day = '2026-12-01', A = 'user1@example.com', B = 'user2@example.com', d = () => Object.assign(sample(), { customers: [customer(1, { logs: [log('old1', { date: day, memo: '이전1' })] }), customer(2, { owner: '정열', logs: [log('old2', { date: day, memo: '이전2' })] })] });
+    const add = (W, email, cid, memo) => W.server.post({ action: 'appendLog', customerId: cid, logType: 'call', logDate: day, logMemo: memo }, email);
+    // 두 사람이 두 고객사에 모두 컨택한 자료입니다
+    const opened = async user => { const x = await ready(d(), { user }); [[A, 'c1', '갑1'], [A, 'c2', '갑2'], [B, 'c1', '을1'], [B, 'c2', '을2']].forEach(a => add(x.W, ...a)); await comeBack(x.W, x.s, 3000); return x; };
+    const memos = (s, id) => s.$(id).querySelectorAll('.log-row').map(r => ['이전1', '이전2', '갑1', '갑2', '을1', '을2'].find(n => r.textContent.includes(n)) + '/' + r.querySelectorAll('.log-by').map(x => x.textContent).join('')).sort();
     const daily = (s, id) => { s.run(id ? `openSheet('daily-sheet', '${id}', '더미')` : "openSheet('daily-sheet')"); s.set('daily-date-input', day); s.run('renderTodayLogs()'); };
-    for (const [user, first, mine, other] of [['태일', ['전체', '김태일*', '정열'], ['더미1'], ['더미2', '더미2']], ['정열', ['전체', '정열*', '김태일'], ['더미2', '더미2'], ['더미1']]]) await part(user, async () => {
-      const { s } = await ready(d(), { user });
-      for (const [screen, body, open] of [['history', 'history-body', () => s.run("openSheet('history-sheet')")], ['daily', 'today-logs', () => daily(s)]]) {
-        open(); same(`${user} ${screen} - 처음에는 로그인한 사람`, [seg(s, screen), names(s, body)], [first, mine]);
-        s.$(screen + '-owner-partner').click(); same(`${user} ${screen} - 상대방`, names(s, body), other);
-        s.$(screen + '-owner-all').click(); same(`${user} ${screen} - 전체`, [seg(s, screen)[0], names(s, body).length], ['전체*', 3]);
-        s.run('closeAllSheets()'); open(); same(`${user} ${screen} - 다시 열면 로그인한 사람`, [seg(s, screen), names(s, body)], [first, mine]); s.run('closeAllSheets()');
+    const mine = ['갑1/김태일', '갑2/김태일', '이전1/'], theirs = ['을1/정열', '을2/정열', '이전2/'];
+    await part('선택마다 그 사람이 컨택한 것만', async () => {
+      const { s } = await opened('태일');
+      for (const [view, name, want] of [['me', '김태일', mine], ['partner', '정열', theirs], ['all', '전체', mine.concat(theirs).sort()]]) {
+        s.run(`setOwnerFilter('${view}'); openSheet('history-sheet')`); same(name + ' - 컨택 이력', [s.$('history-title').textContent, memos(s, 'history-body')], [`컨택 이력 (${name})`, want]);
+        s.run("setHistorySort('customer')"); same(name + ' - 고객사순', memos(s, 'history-body'), want); s.run("setHistorySort('date'); closeAllSheets()");
+        daily(s); same(name + ' - 그날 기록', [s.$('today-logs-title').textContent.endsWith(`기록된 컨택 (${name})`), memos(s, 'today-logs')], [true, want]); s.run('closeAllSheets()');
       }
-      same(user + ' - 지도의 소유자 필터는 그대로', s.run('ownerFilter'), 'me');
+      s.run("setOwnerFilter('me'); openDetail('c1')"); same('고객사 상세는 두 사람의 이력을 모두 표시', memos(s, 'detail-body'), ['갑1/김태일', '을1/정열', '이전1/']); s.run('closeAllSheets()');
+      s.run("openSheet('history-sheet'); exportHistoryPDF()"); const t = s.download.text; same('내려받는 파일도 선택을 따름', [t.includes('갑2'), t.includes('을1'), t.includes('등록자: 김태일')], [true, false, true]);
+      same('이력을 보기만 해서는 저장할 것이 생기지 않음', s.run('saveQueue.state()').waiting, 0);
     });
-    await part('상대방의 고객사에 등록', async () => {
-      const { W, s } = await ready(d()); daily(s, 'c2'); s.run("selectLogType('visit')"); s.tap('submitDailyLog()'); await W.run(3000);
-      same('등록한 기록이 보이게 전체로 바뀜', [seg(s, 'daily')[0], names(s, 'today-logs').length], ['전체*', 4]); same('서버에 저장됨', onServer(W, 'c2').logs.length, 3);
-      s.run("closeAllSheets()"); daily(s, 'c1'); s.run("selectLogType('visit')"); s.tap('submitDailyLog()'); await W.run(3000); same('자기 고객사에 등록하면 선택을 유지', [seg(s, 'daily')[1], names(s, 'today-logs')], ['김태일*', ['더미1', '더미1']]);
+    await part('컨택 알림', async () => { const { s } = await opened('태일'); s.run("localStorage.setItem(REMIND_KEY, '1')"); const at = v => { s.run(`setOwnerFilter('${v}'); openSheet('remind-sheet')`); const r = [s.$('remind-title').textContent, s.$('remind-list').querySelectorAll('.contact-row').length]; s.run('closeAllSheets()'); return r; }; same('선택한 사람의 고객사', [at('me'), at('partner'), at('all')], [['컨택 리마인드 (김태일)', 1], ['컨택 리마인드 (정열)', 1], ['컨택 리마인드 (전체)', 2]]); });
+    await part('컨택 등록', async () => {
+      const { W, s } = await ready(d()); daily(s, 'c2'); s.run("selectLogType('visit')"); s.set('daily-memo', '갑1'); s.tap('submitDailyLog()'); same('상대방의 고객사에 등록해도 내 것으로 바로 표시', [s.run('ownerFilter'), memos(s, 'today-logs')], ['me', ['갑1/김태일', '이전1/']]); await W.run(3000); same('저장한 뒤에도 같음', memos(s, 'today-logs'), ['갑1/김태일', '이전1/']);
+      s.run("closeAllSheets(); setOwnerFilter('partner')"); daily(s, 'c2'); s.run("selectLogType('visit')"); s.set('daily-memo', '갑2'); s.tap('submitDailyLog()'); await W.run(3000); same('상대방을 선택한 동안 등록하면 전체로 바뀜', [s.run('ownerFilter'), memos(s, 'today-logs').length], ['all', 4]);
     });
-    await part('내려받는 파일', async () => { const { s } = await ready(d()); s.run("openSheet('history-sheet'); exportHistoryPDF()"); const t = s.download.text; same('선택한 소유자의 이력만 담고 이름을 표시', [t.includes('더미1'), t.includes('더미2'), t.includes('소유자: 김태일')], [true, false, true]); });
+    await part('줄바꿈', async () => { const { s } = await ready(d()); same('자동 기록의 메모만 붙임', [s.run("logMemoHtml('<b> · 통화 2회 · 8분 (자동 기록)')"), s.run("logMemoHtml('문자 발신 1건 (자동 기록)')"), s.run("logMemoHtml('가 · 통화 2회')")], ['&lt;b&gt; ·\u00a0통화\u00a02회 ·\u00a08분 (자동\u00a0기록)', '문자\u00a0발신\u00a01건 (자동\u00a0기록)', '가 · 통화 2회']); });
   },
   '30. 컨택 자동 기록의 휴대폰 등록': async () => {
     const desc = s => s.$('contact-device-desc').textContent, shows = s => ['check', 'issue', 'revoke'].filter(x => s.$('contact-device-' + x).style.display !== 'none').map(x => s.$('contact-device-' + x).textContent), open = async (W, s) => { s.run("openSheet('settings-sheet')"); await W.run(100); };

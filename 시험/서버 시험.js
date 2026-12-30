@@ -579,7 +579,6 @@ TESTS[31] = ['컨택 자동 기록 - 등록과 다시 보내기', () => {
   const v = versionOf(s), before = dataSnapshot(s);
   same('같은 자료를 다시 보내면 그대로', [counts(P.add(...days)), versionOf(s), dataSnapshot(s) === before], [[true, 0, 0, 4, 0, false], v, true]);
   P.issue(); same('휴대폰을 다시 등록한 뒤에도 그대로', [counts(P.add(P.call(1, 1, 3, 661), P.sms(1, 1, 2, 1))), versionOf(s)], [[true, 0, 0, 2, 0, false], v]);
-  const Q = new Phone(s, 'user2@example.com'); same('다른 계정의 기록은 있는 이력을 고치지 않음', [counts(Q.add(Q.call(1, 1, 9, 900))), versionOf(s)], [[true, 0, 0, 1, 0, false], v]);
   same('빈 목록도 정상 요청', [counts(P.add()), !!P.lastAt(), versionOf(s)], [[true, 0, 0, 0, 0, false], true, v]);
   same('받은 자료를 화면이 다시 보낼 때 변경 없음', new Device(s).ops(() => {}), []);
   const many = Array.from({ length: 60 }, (_, i) => [P.call(3, i, 1, 30), P.sms(3, i, 1, 0)]).flat();
@@ -643,6 +642,23 @@ TESTS[37] = ['컨택 자동 기록 - 문자와 카카오톡의 건수 구분', (
   const v = versionOf(s); same('같은 것을 다시 보내면 그대로', [counts(P.add(day(1, 1, 3, 3), day(2, 0, 0, 4), day(3, 0, 2, 1))), versionOf(s)], [[true, 0, 0, 3, 0, false], v]);
   P.add(day(2, 0, 0, 4, [{ at: '10:00:00', text: '카톡: 더미 견적을 요청함' }])); same('한마디와 함께', get(2).memo, '카톡: 더미 견적을 요청함 · 카톡 4건 (자동 기록)');
   same('어긋난 건수와 0건은 등록하지 않음', counts(P.add(day(4, 0, 0, 0), day(5, 0, 0), day(6, 1, 0, -1), day(7, 1, 0, '1'), Object.assign(P.call(1, 4, 0, 0), { kakao: 2 }))), [true, 0, 0, 0, 5, false]);
+}];
+TESTS[38] = ['컨택 자동 기록 - 두 계정의 기록이 서로 영향을 주지 않음', () => {
+  const s = newServer(withPhones()), P = new Phone(s), Q = new Phone(s, 'user2@example.com');
+  const topic = (d, at, text) => Object.assign(d, { topics: [{ at, text }] });
+  const mine = (id, email) => find(load(s), id).logs.filter(l => rowOf(s, '컨택 이력', l.id)['기록 계정'] === email).map(l => l.memo).sort();
+  same('같은 고객사 · 날짜 · 유형을 각각 등록', [counts(Q.add(topic(Q.call(1, 1, 9, 900), '09:00:00', '상대의 한마디'))), counts(P.add(topic(P.call(1, 1, 3, 600), '10:00:00', '나의 한마디')))], [[true, 1, 0, 0, 0, false], [true, 1, 0, 0, 0, false]]);
+  same('건수와 한마디가 섞이지 않음', [mine('c1', 'user1@example.com'), mine('c1', 'user2@example.com')], [['나의 한마디 · 통화 3회 · 10분 (자동 기록)'], ['상대의 한마디 · 통화 9회 · 15분 (자동 기록)']]);
+  same('한쪽의 수정은 자기 이력에만 반영', [counts(P.add(P.call(1, 1, 5, 900))), mine('c1', 'user2@example.com')], [[true, 0, 1, 0, 0, false], ['상대의 한마디 · 통화 9회 · 15분 (자동 기록)']]);
+  const v = versionOf(s); same('다시 보내도 늘지 않음', [counts(P.add(P.call(1, 1, 5, 900))), counts(Q.add(Q.call(1, 1, 9, 900))), versionOf(s)], [[true, 0, 0, 1, 0, false], [true, 0, 0, 1, 0, false], v]);
+  s.post({ action: 'appendLog', customerId: 'c2', logType: 'call', logDate: ago(1), logMemo: '상대가 직접 등록' }, 'user2@example.com');
+  same('상대가 직접 등록한 이력은 막지 않고, 본인이 직접 등록한 이력은 막음', [counts(P.add(P.call(2, 1, 1, 60))), counts(Q.add(Q.call(2, 1, 1, 60))), mine('c2', 'user2@example.com')], [[true, 1, 0, 0, 0, false], [true, 0, 0, 1, 0, false], ['상대가 직접 등록']]);
+}];
+TESTS[39] = ['조회 - 이력을 등록한 사람', () => {
+  const data = withPhones(); data.customers[0].logs = [log('old', { type: 'visit' })];
+  const s = newServer(data), P = new Phone(s), Q = new Phone(s, 'user2@example.com'); P.add(P.call(1, 1, 1, 60)); Q.add(Q.call(1, 1, 2, 60));
+  const seen = email => { const r = s.post({ action: 'load' }, email), l = find(r.data, 'c1').logs; return [l.map((x, i) => (x.id === 'old' ? 'old' : x.auto.calls) + ':' + r.loggers.c1[i]).sort(), js(r).includes('@example.com')]; };
+  same('조회한 계정에 따라 표시가 바뀌고, 계정이 없는 이전 이력은 알 수 없음, 이메일은 보내지 않음', [seen('user1@example.com'), seen('user2@example.com')], [[['1:m', '2:o', 'old:-'], false], [['1:o', '2:m', 'old:-'], false]]);
 }];
 TESTS[34] = ['컨택 자동 기록 - 전용 키의 권한', () => {
   const data = withPhones(); data.customers[1].addresses[1].contactPhone = PHONE(3); data.trash = [customer(8, { addresses: [addr('a8', { contactPhone: PHONE(8) })], deletedAt: '2026-12-20T00:00:00.000Z' })];

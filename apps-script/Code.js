@@ -75,7 +75,7 @@ function route_(body, email) {
     // 시트를 열지 않는 것도 의도된 것이다 - 인증 관문이 데이터 저장소 상태에 묶이면
     // 시트 이름 변경·권한 문제만으로 로그인 자체가 막힌다.
     case 'ping':      return { ok: true, email: email };
-    case 'load':      return handleLoad_();
+    case 'load':      return handleLoad_(email);
     case 'appendLog': return handleAppendLog_(body, email);
     case 'save':      return handleFullSave_(body);
     case 'apply':     return handleApply_(body, email);
@@ -411,7 +411,7 @@ function parseTable_(t, values) {
 // 새 방식의 자료는 구글 시트 API 로 여섯 탭을 한 번에 읽습니다. 탭마다 따로 읽으면 부르는 횟수만큼 느려지기 때문입니다.
 // 그 API 를 쓸 수 없거나 오류가 나면 SpreadsheetApp 으로 읽어 같은 자료를 돌려줍니다. 문자발송도 이 조회를 쓰므로,
 // 저장을 위해 켠 기능의 문제로 조회까지 막히지 않게 하기 위함입니다.
-function handleLoad_() {
+function handleLoad_(email) {
   var ss = openSpreadsheet_(), reader = apiReader_(ss.getId()), info;
   try {
     info = reader.info();
@@ -421,7 +421,7 @@ function handleLoad_() {
     info = reader.info();
   }
   if (info.mode === MODE_OLD_) return loadOld_(getSheet_());
-  if (info.mode === MODE_NEW_) return loadNew_(ss, info, reader);
+  if (info.mode === MODE_NEW_) return loadNew_(ss, info, reader, email);
   return { ok: false, error: 'corrupt-data' };
 }
 function apiReader_(id) {
@@ -458,7 +458,7 @@ function readTablesBySheet_(ss) {
 
 // 잠금 없이 읽으므로, 읽기 전후의 전체 버전을 비교해 도중에 저장이 끼어들었으면 다시 읽습니다. 3회 모두 다르면
 // 문자발송이 이미 알고 있는 corrupt-data 로 답합니다. 버전 · 여섯 탭 · 버전의 순서로 따로 읽어야 비교에 뜻이 있습니다.
-function loadNew_(ss, before, reader) {
+function loadNew_(ss, before, reader, email) {
   for (var attempt = 0; attempt < 3; attempt++) {
     try {
       if (attempt > 0) {
@@ -471,8 +471,9 @@ function loadNew_(ss, before, reader) {
       reader.refresh();
       var after = reader.info();
       if (after.mode !== before.mode || after.version !== before.version) continue;
+      var data = StorageRules.assemble(tables);
       return {
-        ok: true, data: StorageRules.assemble(tables),
+        ok: true, data: data, loggers: loggersOf_(data, tables.log, email),
         storageMode: before.mode, version: before.version, ruleVersion: STORAGE_RULE_VERSION, halted: haltedForLoad_()
       };
     } catch (err) {
@@ -486,6 +487,15 @@ function loadNew_(ss, before, reader) {
     }
   }
   return { ok: false, error: 'corrupt-data' };
+}
+// 이력을 등록한 사람을 고객사마다 글자로 표시합니다. data 의 이력과 같은 순서이며 m 은 조회한 계정, o 는 다른 계정, - 는 등록한 계정이
+// 적혀 있지 않은 이전 이력입니다. 저장할 자료와 섞이지 않게 data 밖에 두고, 계정의 이메일은 보내지 않습니다.
+function loggersOf_(data, rows, email) {
+  var out = {};
+  data.customers.concat(data.trash).forEach(function (c) {
+    if (c.logs.length) out[c.id] = c.logs.map(function (l) { var by = rows[l.id].by; return !by ? '-' : by === email ? 'm' : 'o'; }).join('');
+  });
+  return out;
 }
 // 저장 중단 여부를 읽지 못해도 조회는 막지 않습니다. 이때는 null(알 수 없음)입니다.
 function haltedForLoad_() { try { return isHalted_(); } catch (err) { return null; } }
@@ -1157,12 +1167,13 @@ function planContacts_(tables, device, days, today) {
   var plan = { ops: [], added: 0, updated: 0, skipped: 0, invalid: 0, more: false, shared: [] };
   var phones = Object.create(null), logs = Object.create(null), holders = Object.create(null), seen = Object.create(null), byKey = Object.create(null), groups = [];
   contactPhoneList_(tables).forEach(function (e) { phones[contactMark_(device, e.phone)] = e; });
-  // logs 는 고객사 · 날짜 · 유형마다 있는 이력, holders 는 이 계정의 자동 이력에 이미 들어간 번호와 그 고객사입니다.
+  // logs 는 고객사 · 날짜 · 유형마다 있는 이 계정의 이력입니다. 다른 계정의 이력은 서로 영향을 주지 않게 보지 않고, 계정이
+  // 적혀 있지 않은 이력은 누구의 것인지 알 수 없어 중복 등록을 막기 위해 함께 봅니다. holders 는 이 계정의 자동 이력에 이미 들어간 번호와 그 고객사입니다.
   Object.keys(tables.log).forEach(function (id) {
     var r = tables.log[id], auto = r['x:auto'];
     if (r.gone) return;
     var key = [r.cid, r.date, r.type].join('\n');
-    (logs[key] = logs[key] || []).push(id);
+    if (!r.by || r.by === device.email) (logs[key] = logs[key] || []).push(id);
     if (r.by !== device.email || !auto || !Array.isArray(auto.numbers)) return;
     auto.numbers.forEach(function (number) { var k = [number, r.date, r.type].join('\n'); (holders[k] = holders[k] || []).push(r.cid); });
   });

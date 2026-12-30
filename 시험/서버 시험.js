@@ -632,6 +632,18 @@ TESTS[36] = ['컨택 자동 기록 - 통화별 한마디', () => {
   const many = h => Array.from({ length: 60 }, (_, i) => [h + ':' + String(i).padStart(2, '0') + ':00', '더미 ' + h + i]);
   P.add(call(4, 1, 60, ...many('10'))); P.add(call(4, 1, 60, ...many('11'))); same('나누어 받아도 이력 1건에 100개까지, 먼저 있던 것을 남김', [get(4).auto.topics.length, get(4).auto.topics.filter(t => t.at.startsWith('10')).length, counts(P.add(call(4, 1, 60, ...many('11'))))], [100, 60, [true, 0, 0, 1, 0, false]]);
 }];
+TESTS[37] = ['컨택 자동 기록 - 문자와 카카오톡의 건수 구분', () => {
+  const s = newServer(withPhones()), P = new Phone(s), get = n => find(load(s), 'c1').logs.find(l => l.date === ago(n) && l.type === 'sms');
+  const day = (n, sent, received, kakao, topics) => Object.assign(P.sms(1, n, sent, received), kakao === undefined ? {} : { kakao }, topics ? { topics } : {});
+  P.add(day(1, 1, 2, 3), day(2, 0, 0, 4), day(3, 0, 2), day(9, 1, 0));
+  same('문자와 카카오톡 · 카카오톡만 · 문자만', [1, 2, 3].map(n => get(n).memo), ['문자 발신 1건 · 수신 2건 · 카톡 3건 (자동 기록)', '카톡 4건 (자동 기록)', '문자 수신 2건 (자동 기록)']);
+  same('카카오톡이 없으면 값에도 넣지 않음', Object.keys(get(3).auto).sort(), ['numbers', 'received', 'sent']);
+  same('앞 버전의 앱이 보내도 카카오톡 건수가 남음', [counts(P.add(day(1, 1, 3))), get(1).memo], [[true, 0, 1, 0, 0, false], '문자 발신 1건 · 수신 3건 · 카톡 3건 (자동 기록)']);
+  same('문자만 있던 이력에 카카오톡을 더함', [counts(P.add(day(3, 0, 2, 1))), get(3).memo], [[true, 0, 1, 0, 0, false], '문자 수신 2건 · 카톡 1건 (자동 기록)']);
+  const v = versionOf(s); same('같은 것을 다시 보내면 그대로', [counts(P.add(day(1, 1, 3, 3), day(2, 0, 0, 4), day(3, 0, 2, 1))), versionOf(s)], [[true, 0, 0, 3, 0, false], v]);
+  P.add(day(2, 0, 0, 4, [{ at: '10:00:00', text: '카톡: 더미 견적을 요청함' }])); same('한마디와 함께', get(2).memo, '카톡: 더미 견적을 요청함 · 카톡 4건 (자동 기록)');
+  same('어긋난 건수와 0건은 등록하지 않음', counts(P.add(day(4, 0, 0, 0), day(5, 0, 0), day(6, 1, 0, -1), day(7, 1, 0, '1'), Object.assign(P.call(1, 4, 0, 0), { kakao: 2 }))), [true, 0, 0, 0, 5, false]);
+}];
 TESTS[34] = ['컨택 자동 기록 - 전용 키의 권한', () => {
   const data = withPhones(); data.customers[1].addresses[1].contactPhone = PHONE(3); data.trash = [customer(8, { addresses: [addr('a8', { contactPhone: PHONE(8) })], deletedAt: '2026-12-20T00:00:00.000Z' })];
   const s = newServer(data), P = new Phone(s), NO = { ok: false, error: 'device-unauthorized' }, both = (key) => [P.ask('contactNumbers', {}, key), P.ask('contactAdd', { v: 1, days: [] }, key)], KEY = Object.keys(s.properties).find(k => k.startsWith('CONTACT_DEVICE_'));

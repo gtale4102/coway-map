@@ -985,12 +985,13 @@ function handleFullSave_(params) {
 }
 
 // ── 컨택 자동 기록 ───────────────────────────────────────────────────────────
-// 휴대폰 앱이 통화와 문자를 하루 단위로 집계해 보내면 컨택 이력에 등록합니다. 휴대폰은 구글 로그인 대신 전용 키를 씁니다.
+// 휴대폰 앱이 통화와 문자와 카카오톡을 하루 단위로 집계해 보내면 컨택 이력에 등록합니다. 휴대폰은 구글 로그인 대신 전용 키를 씁니다.
 //   전용 키 : 「기기 번호.비밀값」. 계정마다 1건이며, 스크립트 속성에는 변환한 값만 두고 원문은 어디에도 남기지 않습니다.
 //   번호    : 휴대폰에는 변환한 값만 보내고 휴대폰도 그 값으로 알립니다. 고객사명 · 담당자명 · 원래 번호는 주고받지 않습니다.
 //   이력    : 횟수 · 시간 · 건수와 통화별 한마디(topics)는 「기타」 열의 auto 에 두고, 메모는 그 값으로 만듭니다.
 var CONTACT_DEVICE_PREFIX_ = 'CONTACT_DEVICE_', CONTACT_SCOPE_ = 'contact';
-var CONTACT_FIELDS_ = { call: ['calls', 'seconds'], sms: ['sent', 'received'] };
+var CONTACT_FIELDS_ = { call: ['calls', 'seconds'], sms: ['sent', 'received', 'kakao'] };
+var CONTACT_OPTIONAL_ = ['kakao']; // 없어도 되는 항목입니다. 카카오톡이 없는 날과 카카오톡을 보내지 않는 앞 버전의 앱은 이 항목을 보내지 않습니다
 var CONTACT_FIRST_DATE_ = '2000-01-01'; // 휴대폰에 남아 있는 기록을 처음부터 받습니다. 이보다 앞선 날짜는 시각이 기록되지 않은 자료로 봅니다
 var CONTACT_UPDATE_DAYS_ = 7;   // 이미 등록한 이력의 횟수와 시간을 고치는 날짜의 범위. 한마디는 날짜와 관계없이 더합니다
 var CONTACT_MAX_TOPICS_ = 100, CONTACT_TOPIC_LENGTH_ = 100; // 이력 1건에 담는 한마디의 수와 글자 수. 시트 한 칸의 한도를 넘지 않게 합니다
@@ -1125,9 +1126,9 @@ function daysBefore_(date, today) {
 }
 function validContactLine_(d, today) {
   if (!d || typeof d.n !== 'string' || !/^[0-9a-f]{64}$/.test(d.n) || (d.type !== 'call' && d.type !== 'sms')) return false;
-  var before = daysBefore_(d.date, today), values = CONTACT_FIELDS_[d.type].map(function (f) { return d[f]; });
+  var before = daysBefore_(d.date, today), values = CONTACT_FIELDS_[d.type].map(function (f) { return d[f] === undefined && CONTACT_OPTIONAL_.indexOf(f) !== -1 ? 0 : d[f]; });
   if (before === null || before < 0 || d.date < CONTACT_FIRST_DATE_ || !validTopics_(d.topics)) return false;
-  return values.every(function (v) { return Number.isSafeInteger(v) && v >= 0; }) && values[0] + values[1] >= 1;
+  return values.every(function (v) { return Number.isSafeInteger(v) && v >= 0; }) && values.some(function (v) { return v > 0; });
 }
 
 // 한마디는 없어도 됩니다. 있으면 [{ at: '시:분:초', text }] 입니다. at 은 통화를 시작한 시각이며 한마디를 구분하는 번호로 씁니다.
@@ -1178,7 +1179,7 @@ function planContacts_(tables, device, days, today) {
     if ((holders[[number, d.date, d.type].join('\n')] || []).some(function (x) { return x !== cid; })) return;
     var key = [cid, d.date, d.type].join('\n'), g = byKey[key];
     if (!g) { g = byKey[key] = { key: key, cid: cid, date: d.date, type: d.type, auto: { numbers: [] } }; groups.push(g); }
-    CONTACT_FIELDS_[d.type].forEach(function (f) { g.auto[f] = (g.auto[f] || 0) + d[f]; });
+    CONTACT_FIELDS_[d.type].forEach(function (f) { if (d[f] !== undefined) g.auto[f] = (g.auto[f] || 0) + d[f]; });
     g.auto.numbers.push(number);
     var topics = mergeTopics_(g.auto.topics, d.topics);
     if (topics.length) g.auto.topics = topics;
@@ -1204,6 +1205,7 @@ function contactUpdate_(id, row, g, recent) {
   if (!auto || typeof auto !== 'object' || Array.isArray(auto)) return null;
   var next = StorageRules.clone(auto);
   if (recent) CONTACT_FIELDS_[g.type].forEach(function (f) {
+    if (g.auto[f] === undefined) return;
     next[f] = Number(auto[f]) || 0;
     if (g.auto[f] > next[f]) { next[f] = g.auto[f]; grown = true; }
   });
@@ -1217,10 +1219,11 @@ function contactUpdate_(id, row, g, recent) {
   return { t: 'log', k: 'set', id: id, cid: g.cid, set: set };
 }
 function contactMemo_(type, auto) {
-  var parts = type === 'call' ? [auto.calls + '회', Math.ceil(auto.seconds / 60) + '분']
-    : [auto.sent ? '발신 ' + auto.sent + '건' : '', auto.received ? '수신 ' + auto.received + '건' : ''].filter(Boolean);
+  var texts = [auto.sent ? '발신 ' + auto.sent + '건' : '', auto.received ? '수신 ' + auto.received + '건' : ''].filter(Boolean).join(' · ');
+  var total = type === 'call' ? '통화 ' + auto.calls + '회 · ' + Math.ceil(auto.seconds / 60) + '분'
+    : [texts ? '문자 ' + texts : '', auto.kakao ? '카톡 ' + auto.kakao + '건' : ''].filter(Boolean).join(' · ');
   var topics = mergeTopics_(auto.topics).map(function (t) { return t.text; }).join(' / ');
-  return (topics ? topics + ' · ' : '') + (type === 'call' ? '통화 ' : '문자 ') + parts.join(' · ') + ' (자동 기록)';
+  return (topics ? topics + ' · ' : '') + total + ' (자동 기록)';
 }
 
 // ── 전환 도구(Migration.js)가 부르는 함수 ─────────────────────────────────────

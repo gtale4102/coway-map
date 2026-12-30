@@ -149,6 +149,10 @@ const tests = {
     const size = f => { const b = fs.readFileSync(path.join(root, f)); return b.readUInt32BE(16) + 'x' + b.readUInt32BE(20); };
     same('아이콘의 실제 크기', m.icons.map(i => size(i.src.slice(1))), m.icons.map(i => i.sizes)); same('이름에 업무 내용이 드러나지 않음', [m.name, m.short_name], ['B2BC 지도', 'B2BC 지도']);
     const page = fs.readFileSync(process.env.SCREEN_HTML || path.join(root, 'index.html'), 'utf8'); check('화면에서 연결함', page.includes('<link rel="manifest" href="manifest.json">'));
+  },
+  '15. 공용 색': async () => {
+    const fs = require('fs'), path = require('path'), { made } = require('../도구/공용 색 반영.js'), page = fs.readFileSync(process.env.SCREEN_HTML || path.join(__dirname, '..', 'index.html'), 'utf8').replace(/\r/g, '');
+    check('화면의 공용 색이 공용 파일의 값과 같음', made(page) === page); check('값이 다르면 찾아냄', made(page.replace(/--primary: #[0-9A-F]{6}/, '--primary: #000000')) === page);
   }
 };
 const W0 = {};

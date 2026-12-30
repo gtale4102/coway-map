@@ -151,8 +151,12 @@ const tests = {
     const page = fs.readFileSync(process.env.SCREEN_HTML || path.join(root, 'index.html'), 'utf8'); check('화면에서 연결함', page.includes('<link rel="manifest" href="manifest.json">'));
   },
   '15. 공용 색': async () => {
-    const fs = require('fs'), path = require('path'), { made } = require('../도구/공용 색 반영.js'), page = fs.readFileSync(process.env.SCREEN_HTML || path.join(__dirname, '..', 'index.html'), 'utf8').replace(/\r/g, '');
+    const fs = require('fs'), path = require('path'), { made, madeManifest } = require('../도구/공용 색 반영.js'), page = fs.readFileSync(process.env.SCREEN_HTML || path.join(__dirname, '..', 'index.html'), 'utf8').replace(/\r/g, '');
     check('화면의 공용 색이 공용 파일의 값과 같음', made(page) === page); check('값이 다르면 찾아냄', made(page.replace(/--primary: #[0-9A-F]{6}/, '--primary: #000000')) === page);
+    check('주소창의 처음 색과 지도 · 내보내기의 색도 찾아냄', made(page.replace(/(name="theme-color" content=")[^"]*/, '$1#000000').replace(/white: '[^']*'/, "white: '#000000'")) === page);
+    const m = fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8').replace(/\r/g, ''); check('앱 설치 정보의 색이 공용 파일의 값과 같음', madeManifest(m) === m); check('앱 설치 정보도 값이 다르면 찾아냄', madeManifest(m.replace(/#[0-9A-F]{6}/g, '#000000')) === m);
+    const css = page.slice(page.indexOf('<style>'), page.indexOf('</style>')).replace(/\/\* ==== 공용 색 시작[^]*?공용 색 끝[^]*?\*\//g, ''), left = (css.match(/#[0-9A-Fa-f]{3,8}\b(?=[;\s,)])/g) || []).filter(c => /[0-9]|fff/i.test(c));
+    same('화면 모양에 직접 적은 색은 어두운 화면의 위험 색뿐', left, ['#ff4f6a']);
   }
 };
 const W0 = {};

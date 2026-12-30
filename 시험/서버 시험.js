@@ -684,6 +684,22 @@ TESTS[35] = ['컨택 자동 기록 - 번호 정리', () => {
   const s = newServer(); [['010-1111-1111', ['01011111111']], ['+82 10-1111-1111', ['01011111111']], ['02-000-0002 / 010-2222-2222', ['020000002', '01022222222']], ['내선 12', []]].forEach(([text, want]) => same(text, s.context.contactPhones_(text), want));
 }];
 
+TESTS[40] = ['길찾기 - 서버가 키를 붙여 대신 요청', () => {
+  const s = newServer(), LEG = [127, 37.5, 127.1, 37.5], ask = legs => s.post({ action: 'directions', legs }), KEY = 'dummy-navi-key'; let asked = [];
+  const ok = { routes: [{ result_code: 0, summary: { distance: 900, duration: 60 }, sections: [{ roads: [{ vertexes: [127, 37.5, 127.05, 37.5] }, { vertexes: [127.1, 37.5] }] }] }] };
+  s.naviReply = (q, i) => { asked.push(q); return { code: 200, body: i === 1 ? { routes: [{ result_code: 104 }] } : ok }; };
+  same('키가 없으면 요청하지 않음', [ask([LEG]), asked.length], [{ ok: false, error: 'navi-key' }, 0]); s.properties.KAKAO_REST_KEY = ' ' + KEY + '\n';
+  const v = versionOf(s), r = ask([LEG, LEG, LEG]), leg = { time: 60, dist: 900, path: [127, 37.5, 127.05, 37.5, 127.1, 37.5] };
+  same('구간 순서대로 답하고 찾지 못한 구간만 비움', r, { ok: true, legs: [leg, null, leg] }); same('자료를 바꾸지 않음', versionOf(s), v);
+  same('카카오에 보낸 요청', [asked.length, asked[0].headers.Authorization, asked[0].url], [3, 'KakaoAK ' + KEY, 'https://apis-navi.kakaomobility.com/v1/directions?origin=127,37.5&destination=127.1,37.5&summary=false']);
+  asked = []; same('잘못된 구간은 거부', [undefined, [], [[127, 37.5, 127.1]], [[127, 37.5, 127.1, '37.5&x=1']], [[127, 37.5, 127.1, null]], Array(51).fill(LEG)].map(l => ask(l).error), Array(6).fill('invalid-content')); same('거부한 것은 요청하지 않음', asked.length, 0);
+  s.naviReply = () => ({ code: 401, body: { msg: KEY } }); same('카카오가 거부하면 빈 구간', ask([LEG]), { ok: true, legs: [null] });
+  s.naviReply = () => ({ code: 200, body: '<html>' }); same('읽을 수 없는 응답도 빈 구간', ask([LEG]), { ok: true, legs: [null] });
+  s.naviReply = () => { throw new Error('Address unavailable ' + KEY); }; same('연결하지 못함', ask([LEG]), { ok: false, error: 'navi' });
+  check('로그에 키가 없음', !js(s.errors).includes(KEY), s.errors);
+  s.naviReply = () => { throw new Error('요청하면 안 됨'); }; same('로그인하지 않으면 거부', s.context.doPost ? JSON.parse(s.context.doPost({ postData: { contents: js({ action: 'directions', legs: [LEG] }) } }).getContent()).error : '', 'unauthorized');
+}];
+
 const picked = process.argv.slice(2).map(Number), list = Object.keys(TESTS).map(Number).filter(n => !picked.length || picked.includes(n));
 let errors = 0;
 for (const n of list) {

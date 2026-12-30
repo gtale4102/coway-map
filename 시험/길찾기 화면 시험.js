@@ -143,6 +143,14 @@ const tests = {
     tap(s, '이웃상사'); same('고객사마다 한 줄', spotRows(s), [['목적상사', '경로에서 100m 이내', '상세 보기'], ['이웃상사', '경로에서 100m 이내', '상세 보기,경유 추가']]);
     via(s, 'route-spot-list', '이웃상사'); await W.run(100); check('같은 자리의 고객사를 추가해도 경로를 계산함', stops(s).includes('이웃상사') && /^\d+분 /.test(summary(s)), [stops(s), summary(s)]);
     via(s, 'route-nearby', '층상사'); await W.run(100); same('여러 지점이면 첫 지점', copy(s.run("routeStops.filter(r => r.id === 'c11').map(r => [r.stopKey, r.name])")), [['c11_1', '층상사 (1층)']]); check('추가한 뒤에는 목록에 없음', !nearby(s).some(r => r[0].startsWith('층상사')), nearby(s));
+  },
+  '12. 서버를 거친 요청': async () => {
+    const page = require('fs').readFileSync(process.env.SCREEN_HTML || require('path').join(__dirname, '..', 'index.html'), 'utf8');
+    check('화면 코드에 길찾기 키와 카카오모빌리티 주소가 없음', !/KakaoAK|REST_KEY|kakaomobility/.test(page));
+    const { W, s } = await ready(); let sent = 0; const real = s.directions; s.directions = function (...a) { sent++; return real.apply(this, a); };
+    await route(W, s); same('구간이 여럿이어도 한 번에 요청', [sent, s.naviCalls.length, s.run('routePolylines.length')], [1, 2, 2]);
+    const asked = s.prompts; s.login = 'user1@example.com'; s.run('dropToken()'); s.tap('calcRoute()'); await W.run(5000);
+    same('로그인이 만료되면 다시 로그인한 뒤 계산', [s.prompts - asked, sent, copy(s.run('routePolylines.map(p => p.o.strokeStyle)'))], [1, 2, ['solid', 'solid']]);
   }
 };
 

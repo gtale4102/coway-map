@@ -259,7 +259,7 @@ class Screen {
       location: { href: 'https://example.com/', reload: () => { me.reloads++; } }, history: { pushState() {}, back() {} },
       innerWidth: 400, innerHeight: 800, addEventListener: (k, f) => { (me.listeners[k] = me.listeners[k] || []).push(f); }, removeEventListener() {}, open() {}, print() {},
       confirm: text => { me.shown.push(text); return me.confirm; }, alert() {},
-      fetch: (url, o) => url.startsWith('https://apis-navi.kakaomobility.com/') ? me.directions(url) : me.fetch(o),
+      fetch: (url, o) => { if (!url.startsWith('https://script.google.com/')) throw new Error('서버가 아닌 곳에 요청함: ' + url); return me.fetch(o); },
       FileReader: class { readAsText(f) { this.read(f); } readAsArrayBuffer(f) { this.read(f); } read(f) { timer(() => { if (f.broken) this.onerror({}); else this.onload({ target: { result: f.text } }); }, me.readTime); } },
       // 엑셀 파일은 { 시트 이름: [행] } 을 그대로 넘깁니다.
       XLSX: { read: book => { if (!book || typeof book !== 'object') throw new Error('엑셀 파일이 아닙니다'); return { SheetNames: Object.keys(book), Sheets: book }; }, utils: { sheet_to_json: rows => copy(rows) } }
@@ -275,17 +275,20 @@ class Screen {
   }
   // 토큰은 화면이 읽을 수 있는 모양으로 만들고, 서버에는 그 안의 계정으로 전합니다.
   signIn(email) { return this.credential({ credential: jwt(email, Math.floor(this.world.clock.now() / 1000) + this.tokenLife) }); }
-  async directions(url) {
-    const q = new URL(url).searchParams, at = k => { const [lng, lat] = q.get(k).split(',').map(Number); return { lat, lng }; }, call = [at('origin'), at('destination')];
-    this.naviCalls.push(call);
+  // 길찾기 요청입니다. 구간마다 navi 의 답을 받아 두고, 실제 서버 코드가 그것을 카카오의 응답으로 받아 처리합니다.
+  async directions(body, email) {
+    const calls = body.legs.map(l => [{ lat: l[1], lng: l[0] }, { lat: l[3], lng: l[2] }]), server = this.world.server; this.naviCalls.push(...calls);
     if (!this.navi) throw new Error('network');
-    const body = copy(await this.navi(...call));
-    return { ok: true, status: 200, json: async () => body };
+    const replies = copy(await Promise.all(calls.map(c => this.navi(...c))));
+    server.properties.KAKAO_REST_KEY = 'mock-navi-key'; server.naviReply = (_, i) => ({ code: 200, body: replies[i] });
+    const r = this.world.serve(body, email);
+    return { ok: true, status: 200, json: async () => copy(r) };
   }
   async fetch(o) {
     if (this.dead) return new Promise(() => {});
     const w = this.world, body = JSON.parse(o.body), token = body.idToken; delete body.idToken;
     const { email, exp } = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
+    if (body.action === 'directions' && exp * 1000 > w.clock.now()) return this.directions(body, email);
     const wait = ms => ms ? new Promise(ok => w.clock.set(ok, ms)) : null;
     const plan = body.action === 'ping' ? this.pingNet : this.net && this.net(body.action, body);
     w.requests.push({ win: this, action: body.action, id: body.requestId, changes: copy(body.changes), email, at: w.clock.t });

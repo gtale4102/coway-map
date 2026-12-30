@@ -211,7 +211,8 @@ class Server {
         DigestAlgorithm: { SHA_256: 1 }, Charset: { UTF_8: 1 },
         getUuid: () => crypto.randomUUID(), sleep: g(() => { self.hook('sleep'); })
       },
-      UrlFetchApp: { fetch: g(url => {
+      // 길찾기의 응답은 naviReply 를 정한 시험에서만 답합니다. (요청, 순서) → { code, body }
+      UrlFetchApp: { fetchAll: g(list => list.map((q, i) => { const r = self.naviReply(q, i); return { getResponseCode: () => r.code, getContentText: () => typeof r.body === 'string' ? r.body : JSON.stringify(r.body) }; })), fetch: g(url => {
         const token = decodeURIComponent(url.split('id_token=')[1] || ''), m = /^token:(.+)$/.exec(token);
         return { getResponseCode: () => m ? 200 : 400, getContentText: () => JSON.stringify(m ? { aud: CLIENT_ID, iss: 'accounts.google.com', exp: String(Math.floor(Date.now() / 1000) + 3600), email: m[1], email_verified: 'true' } : {}) };
       }) },

@@ -84,6 +84,7 @@ function route_(body, email) {
     case 'deviceStatus': return handleDeviceStatus_(email);
     case 'deviceIssue':  return handleDeviceIssue_(email);
     case 'deviceRevoke': return handleDeviceRevoke_(email);
+    case 'directions':   return handleDirections_(body);
     default:          return { ok: false, error: 'unknown-action' };
   }
 }
@@ -992,6 +993,38 @@ function handleFullSave_(params) {
     writeBlob_(getSheet_(), params.payload);
     return { ok: true };
   }, function () { return { ok: false, error: 'lock-timeout' }; });
+}
+
+// ── 길찾기 ───────────────────────────────────────────────────────────────────
+// 화면이 보낸 구간마다 카카오모빌리티 길찾기를 요청합니다. 키는 스크립트 속성에만 두고 응답과 로그에 싣지 않습니다. 자료는 읽지도 쓰지도 않습니다.
+//   legs : [출발 경도, 출발 위도, 도착 경도, 도착 위도] 의 목록. 응답의 legs 는 같은 순서이며 찾지 못한 구간은 null 입니다.
+var NAVI_KEY_PROPERTY_ = 'KAKAO_REST_KEY', NAVI_URL_ = 'https://apis-navi.kakaomobility.com/v1/directions', NAVI_MAX_LEGS_ = 50;
+
+function handleDirections_(body) {
+  var legs = body.legs, number = function (v) { return typeof v === 'number' && isFinite(v); };
+  if (!Array.isArray(legs) || !legs.length || legs.length > NAVI_MAX_LEGS_ ||
+      !legs.every(function (l) { return Array.isArray(l) && l.length === 4 && l.every(number); })) return { ok: false, error: 'invalid-content' };
+  var key = String(properties_().getProperty(NAVI_KEY_PROPERTY_) || '').trim();
+  if (!key) return { ok: false, error: 'navi-key' };
+  var replies;
+  try {
+    replies = UrlFetchApp.fetchAll(legs.map(function (l) {
+      return { url: NAVI_URL_ + '?origin=' + l[0] + ',' + l[1] + '&destination=' + l[2] + ',' + l[3] + '&summary=false', headers: { Authorization: 'KakaoAK ' + key }, muteHttpExceptions: true };
+    }));
+  } catch (err) {
+    logError_('directions', safeErrName_(err)); // 예외의 글에는 요청 주소가 들어 있을 수 있어 이름만 남깁니다
+    return { ok: false, error: 'navi' };
+  }
+  return { ok: true, legs: replies.map(naviLeg_) };
+}
+function naviLeg_(reply) {
+  if (reply.getResponseCode() !== 200) { logError_('directions', 'HTTP ' + reply.getResponseCode()); return null; }
+  try {
+    var route = JSON.parse(reply.getContentText()).routes[0], path = [];
+    if (route.result_code !== 0) return null;
+    route.sections.forEach(function (s) { s.roads.forEach(function (r) { r.vertexes.forEach(function (v) { path.push(v); }); }); });
+    return { time: route.summary.duration, dist: route.summary.distance, path: path };
+  } catch (err) { return null; }
 }
 
 // ── 컨택 자동 기록 ───────────────────────────────────────────────────────────

@@ -26,6 +26,20 @@
 // ==== 공용 색 시작 (주소창) - `도구\공용 색 반영.js` 가 넣는 구간입니다. 고칠 때는 공용 파일을 고친 뒤 다시 반영합니다 ====
 const BAR_COLORS = { light: '#FFFFFF', dark: '#1B2529' };
 // ==== 공용 색 끝 (주소창) ====
+// ==== 공용 색 시작 (지도와 내보내기) - `도구\공용 색 반영.js` 가 넣는 구간입니다. 고칠 때는 공용 파일을 고친 뒤 다시 반영합니다 ====
+const SHARED_COLORS = {
+  white: '#FFFFFF',
+  ink: '#1B2529',
+  caption: '#636363',
+  section: '#F3F4F5',
+  line: '#E3E6E8',
+  primary: '#158AF4',
+  onPrimary: '#FFFFFF',
+  link: '#0074FF',
+  notice: '#EEF7FD',
+  plain: '#F7F8F9'
+};
+// ==== 공용 색 끝 (지도와 내보내기) ====
 const THEME_KEY = 'coway_theme_v1';
 const deviceTheme = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 let themeChoice = 'light'; // light 밝게 · dark 어둡게 · device 기기 설정
@@ -69,10 +83,17 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
     --danger-bg: #FDF3F2;
     --off: #BEC8CC;
     --brand: #00A8E3;
+    --on-primary: #FFFFFF;
+    --soft: #90A0A6;
+    --shadow: 0 0 15px rgba(0,0,0,0.1);
+    --white: #FFFFFF;
+    --ink: #1B2529;
+    --ink-line: rgba(27,37,41,0.35);
+    --label-bg: rgba(255,255,255,0.96);
+    --primary-ring: rgba(21,138,244,0.3);
     /* ==== 공용 색 끝 (밝게) ==== */
     --radius: 8px;
     --radius-sm: 4px;
-    --shadow: 0 0 15px rgba(0,0,0,0.1);
     --shadow-map: 0 1px 4px rgba(0,0,0,0.16);
     --safe-top: env(safe-area-inset-top, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -162,7 +183,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
   .owner-filter-bar { flex: none; margin: 0 -6px; padding: 0 6px; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
   .owner-filter-bar::-webkit-scrollbar { display: none; }
   .owner-seg { flex: none; height: 32px; display: flex; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: 74px; }
-  .owner-chip { padding: 0 12px; display: flex; align-items: center; background: var(--primary); color: #fff; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+  .owner-chip { padding: 0 12px; display: flex; align-items: center; background: var(--primary); color: var(--on-primary); font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
   .owner-chip.inactive { background: none; color: var(--text2); }
   .legend-bar { flex: none; display: flex; gap: 4px; }
   .legend-chip {
@@ -203,7 +224,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
   }
   .nav-btn { min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: none; border: none; color: var(--text2); font-size: 11px; font-weight: 700; white-space: nowrap; }
   .nav-add { color: var(--accent); }
-  .nav-plus { width: 40px; height: 26px; border-radius: 13px; display: flex; align-items: center; justify-content: center; background: var(--primary); color: #fff; }
+  .nav-plus { width: 40px; height: 26px; border-radius: 13px; display: flex; align-items: center; justify-content: center; background: var(--primary); color: var(--on-primary); }
   .nav-plus .icon { width: 16px; height: 16px; }
   .route-open .nav-route { color: var(--accent); }
   .nav-more { display: grid; }
@@ -214,7 +235,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
   }
   .more-menu button { width: 100%; height: 50px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; background: none; border: none; font-size: 14px; font-weight: 700; }
   .more-menu button + button { border-top: 1px solid var(--line); }
-  .more-menu .icon { width: 14px; height: 14px; color: #90A0A6; }
+  .more-menu .icon { width: 14px; height: 14px; color: var(--soft); }
 
   .locate-fab {
     position: absolute; right: 6px; bottom: calc(var(--nav-h) + 6px); z-index: 49; width: 44px; height: 44px;
@@ -278,7 +299,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
   .info-value { font-size: 14px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
   .info-note { font-size: 12px; color: var(--text3); line-height: 1.5; margin-bottom: 8px; }
   .all-chip { display: inline-block; margin-bottom: 8px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 74px; font-size: 12px; font-weight: 700; color: var(--text2); cursor: pointer; }
-  .all-chip.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .all-chip.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
   .addr-card { padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
   .addr-card.on { background: var(--sel); }
   .addr-card-head { display: flex; justify-content: space-between; gap: 8px; }
@@ -327,7 +348,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
     padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm);
     font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer;
   }
-  .action-btn.primary, .submit-btn { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .action-btn.primary, .submit-btn { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
   .action-btn.outline { border-color: var(--primary); color: var(--accent); }
   .action-btn.danger { border-color: var(--danger); color: var(--danger); }
   .action-btn.small { flex: none; padding: 9px 12px; }
@@ -472,7 +493,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
     transition: background 0.1s;
   }
   .pin-key:active { background: var(--surface2); }
-  .pin-key.ok, .pin-key.ok:active { background: var(--primary); border-color: var(--primary); color: #fff; font-size: 16px; }
+  .pin-key.ok, .pin-key.ok:active { background: var(--primary); border-color: var(--primary); color: var(--on-primary); font-size: 16px; }
   .pin-error { color: var(--danger); font-size: 13px; min-height: 18px; }
 
   /* SETTINGS */
@@ -498,7 +519,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
   .toggle::after {
     content: ''; position: absolute;
     width: 20px; height: 20px; border-radius: 50%;
-    background: #fff; top: 3px; left: 3px;
+    background: var(--white); top: 3px; left: 3px;
     transition: left 0.2s;
   }
   .toggle.on::after { left: 21px; }
@@ -507,7 +528,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
   .seg { display: flex; height: 40px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-sm); }
   .seg-btn { flex: 1; background: none; border: none; color: var(--text2); font-size: 13px; font-weight: 700; }
   .seg-btn + .seg-btn { border-left: 1px solid var(--border); }
-  .seg-btn.on { background: var(--primary); color: #fff; }
+  .seg-btn.on { background: var(--primary); color: var(--on-primary); }
 
   /* DAILY LOG SHEET */
   .quick-log-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
@@ -564,19 +585,19 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
   .map-layer svg { position: absolute; left: 0; top: 0; overflow: visible; fill: none; }
   .map-label {
     position: absolute; padding: 0 3px;
-    background: rgba(255,255,255,0.96); color: #111;
-    border: 1px solid rgba(17,17,17,0.35); border-radius: 3px;
+    background: var(--label-bg); color: var(--ink);
+    border: 1px solid var(--ink-line); border-radius: 3px;
     font-weight: 600; white-space: nowrap;
   }
   .map-label i { display: inline-block; width: 7px; height: 7px; border-radius: 4px; margin-right: 3px; }
   .map-tip { box-shadow: 0 1px 6px rgba(0,0,0,0.35); }
-  .map-label.picked { z-index: 1; box-shadow: 0 0 0 2px #4f7cff; }
+  .map-label.picked { z-index: 1; box-shadow: 0 0 0 2px var(--primary); }
 
   .my-location-dot {
     width: 16px; height: 16px; border-radius: 50%;
-    background: #4f7cff;
-    border: 3px solid #fff;
-    box-shadow: 0 0 0 3px rgba(79,124,255,0.3);
+    background: var(--primary);
+    border: 3px solid var(--white);
+    box-shadow: 0 0 0 3px var(--primary-ring);
   }
 
   /* 길찾기 창. 창의 상태는 syncRouteLayout 이 알립니다 - route-open 열림 · route-folded 입력 칸을 접음 · route-near 주변
@@ -592,11 +613,11 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
 
   .route-field { position: relative; display: flex; align-items: center; gap: 6px; }
   .route-mark { flex: none; width: 20px; display: flex; justify-content: center; }
-  .route-mark i { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 4px solid var(--brand); }
-  .route-mark i.dest { width: 14px; height: 14px; border: none; border-radius: 3px; background: #ff4f6a; }
+  .route-mark i { width: 16px; height: 16px; border-radius: 50%; background: var(--white); border: 4px solid var(--brand); }
+  .route-mark i.dest { width: 14px; height: 14px; border: none; border-radius: 3px; background: var(--danger); }
   .route-mark i.via { width: 10px; height: 10px; border: none; background: var(--text3); }
   .route-stop-num {
-    width: 20px; height: 20px; border-radius: 50%; color: #fff;
+    width: 20px; height: 20px; border-radius: 50%; color: var(--white);
     font-size: 11px; font-weight: 700;
     display: flex; align-items: center; justify-content: center;
   }
@@ -677,7 +698,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
   .route-via-btn, .route-detail-btn { height: 44px; padding: 0 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 13px; font-weight: 700; white-space: nowrap; }
   .route-via-btn { border-color: var(--primary); color: var(--accent); }
   .route-spot-foot .route-detail-btn { flex: 1; height: 46px; }
-  .route-spot-foot .route-via-btn { flex: 1.4; height: 46px; font-size: 16px; background: var(--primary); color: #fff; }
+  .route-spot-foot .route-via-btn { flex: 1.4; height: 46px; font-size: 16px; background: var(--primary); color: var(--on-primary); }
 
   .toast {
     position: fixed; bottom: calc(var(--nav-h) + 18px); left: 50%; transform: translateX(-50%);
@@ -738,7 +759,7 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
     .nav-btn > .icon { display: none; }
     .nav-btn:hover, .label-toggle:hover { background: var(--surface2); }
     .route-open .nav-route, .label-toggle.on:hover { background: var(--sel); }
-    .nav-add, .nav-add:hover { order: 9; margin-left: 6px; padding: 0 12px; background: var(--primary); color: #fff; }
+    .nav-add, .nav-add:hover { order: 9; margin-left: 6px; padding: 0 12px; background: var(--primary); color: var(--on-primary); }
     .nav-plus { width: 12px; height: 12px; background: none; }
     .nav-plus .icon { width: 12px; height: 12px; }
     .nav-more { position: relative; }
@@ -1153,7 +1174,8 @@ if (deviceTheme && deviceTheme.addEventListener) deviceTheme.addEventListener('c
     <!-- v8.30 · 2026-12-29 · 중간 변화 · 컨택 이력 화면과 컨택 등록 화면의 그날 기록에 소유자 선택(전체 · 두 사람의 이름)을 추가하고 처음에는 로그인한 사람의 고객사만 표시, 「전체 컨택 이력」의 이름을 「컨택 이력」으로 변경(자료와 저장 방식은 그대로) -->
     <!-- v8.40 · 2026-12-30 · 중간 변화 · 첫 화면의 선택(전체 · 두 사람의 이름)을 컨택 이력 · 컨택 등록의 그날 기록 · 컨택 알림에 함께 적용하고 화면마다 있던 선택 칸을 삭제, 이력마다 등록한 사람을 표시, 두 사람의 자동 기록이 서로 영향을 주지 않게 서버 수정, 카카오톡 건수를 나누어 기록 -->
     <!-- v8.41 · 2026-12-30 · 작은 변화 · 공용 색을 도구로 넣고 배포 전에 대조하게 변경, 두 곳에 있던 같은 코드를 한 곳으로 합침(화면과 동작은 그대로) -->
-    <div class="sheet-title">설정 <span class="app-version">v8.41</span></div>
+    <!-- v8.50 · 2026-12-30 · 중간 변화 · 길찾기를 서버를 거쳐 요청하게 하고 화면 코드의 길찾기 키를 삭제, 지도 · 컨택 이력 인쇄 · 엑셀의 색을 공용 색으로 통일 -->
+    <div class="sheet-title">설정 <span class="app-version">v8.50</span></div>
     <button class="sheet-close" onclick="closeAllSheets()" aria-label="닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
   </div>
   <div class="sheet-body">
@@ -3756,7 +3778,7 @@ async function startGoogleAuth() {
 }
 
 // 로그인 화면을 띄우고 로그인(또는 오프라인 선택)을 기다립니다. 유효한 토큰이 있으면 즉시 통과합니다.
-// 앱을 시작할 때 · 사용자가 실행한 저장이 로그인 필요로 저장 대기가 됐을 때 · 상태 표시의 로그인 필요를 눌렀을 때만
+// 앱을 시작할 때 · 사용자가 실행한 저장이 로그인 필요로 저장 대기가 됐을 때 · 상태 표시의 로그인 필요를 눌렀을 때 · 길찾기를 계산할 때만
 // 부릅니다. 재전송과 조회는 이 함수를 부르지 않습니다(callSheet).
 function ensureSignedIn() {
   if (hasValidToken()) return Promise.resolve('online');
@@ -4872,9 +4894,9 @@ function updateMyLocation(latlng) {
     center: latlng,
     radius: 80,
     strokeWeight: 1,
-    strokeColor: '#4f7cff',
+    strokeColor: SHARED_COLORS.primary,
     strokeOpacity: 0.4,
-    fillColor: '#4f7cff',
+    fillColor: SHARED_COLORS.primary,
     fillOpacity: 0.08
   });
   myLocationCircle.setMap(map);
@@ -5347,14 +5369,14 @@ function renderAllMarkers() {
   views.forEach(({ spot, i, rows }) => {
     try {
       const color = getCategoryColor(rows[0].c.category), ink = mapInk(color), size = mapBoxSize(rows), s = { spot, i, rows, ink, w: size.w, h: size.h };
-      s.casing = svgNode('path', { stroke: '#fff', 'stroke-width': 4, 'stroke-opacity': 0.9 }, layer.casings);
+      s.casing = svgNode('path', { stroke: SHARED_COLORS.white, 'stroke-width': 4, 'stroke-opacity': 0.9 }, layer.casings);
       s.line = svgNode('path', { stroke: ink, 'stroke-width': 1.6 }, layer.lines);
       s.dot = svgNode('g', {}, layer.dots);
-      svgNode('circle', { class: 'map-dot', r: 5.5, fill: color, stroke: '#fff', 'stroke-width': 1.6 }, s.dot);
-      svgNode('circle', { r: 6.6, fill: 'none', stroke: '#111', 'stroke-opacity': 0.55, 'stroke-width': 0.8 }, s.dot);
+      svgNode('circle', { class: 'map-dot', r: 5.5, fill: color, stroke: SHARED_COLORS.white, 'stroke-width': 1.6 }, s.dot);
+      svgNode('circle', { r: 6.6, fill: 'none', stroke: SHARED_COLORS.ink, 'stroke-opacity': 0.55, 'stroke-width': 0.8 }, s.dot);
       if (rows.some(r => checkOverdue(r.c, remindDays))) {
-        svgNode('circle', { class: 'map-remind', cx: 5, cy: -5, r: 4.6, fill: '#ffd60a', stroke: '#1a1d27', 'stroke-width': 1.4 }, s.dot);
-        svgNode('path', { d: 'M5 -7.6V-4.6M5 -3.2V-2.4', stroke: '#1a1d27', 'stroke-width': 1.4 }, s.dot);
+        svgNode('circle', { class: 'map-remind', cx: 5, cy: -5, r: 4.6, fill: '#ffd60a', stroke: SHARED_COLORS.ink, 'stroke-width': 1.4 }, s.dot);
+        svgNode('path', { d: 'M5 -7.6V-4.6M5 -3.2V-2.4', stroke: SHARED_COLORS.ink, 'stroke-width': 1.4 }, s.dot);
       }
       s.box = document.createElement('div'); s.box.className = 'map-label';
       s.box.style.width = s.w + 'px'; s.box.style.height = s.h + 'px';
@@ -5420,7 +5442,7 @@ function placeMapLabel(s, at) {
   if (!at) return;
   s.left = Math.round(s.x + at.dx); s.top = Math.round(s.y + at.dy);
   s.box.style.left = s.left + 'px'; s.box.style.top = s.top + 'px';
-  s.box.style.borderColor = line ? s.ink : 'rgba(17,17,17,0.35)';
+  s.box.style.borderColor = line ? s.ink : 'var(--ink-line)';
   if (line) {
     const d = `M${s.x.toFixed(1)} ${s.y.toFixed(1)}L${(s.x + at.lx).toFixed(1)} ${(s.y + at.ly).toFixed(1)}`;
     s.casing.setAttribute('d', d); s.line.setAttribute('d', d);
@@ -7998,16 +8020,17 @@ function dismissSkippedItems() {
 
 // ==================== EXCEL 스타일 공용 헬퍼 (작업 E/I: 디자인 통일·카드형 재작업, 2026-07) ====================
 // 고객사 정보 내보내기 파일의 모든 시트가 공유하는 톤(색상·폰트·레이아웃).
-// Notion 참고 팔레트(완전히 동일한 재현은 불가 - 그림자/둥근모서리/웹폰트 등은 엑셀 셀로 구현 수단이
-// 없음. 배경·글자색·테두리 색감만 참고): 연한 회색 배경 #F7F6F3, 포인트 블루 #0075DE, 진한 텍스트 #37352F.
+// 색은 공용 색(SHARED_COLORS)을 엑셀의 표기(앞에 FF)로 바꿔 쓰고, 공용에 없는 작성 팁 배경만 직접 둡니다.
+const xlsxColor = name => 'FF' + SHARED_COLORS[name].slice(1);
 const XLSX_STYLE = {
-  brand: 'FF0075DE',      // 포인트 블루 (헤더/타이틀 배경)
-  brandDark: 'FF0B5FA5',  // 블루(진함, 섹션 제목 텍스트·테두리)
-  brandLight: 'FFEAF2FC', // 블루(연함, 섹션 헤더 배경)
-  cardBg: 'FFF7F6F3',     // 카드 바디 배경(연한 회색)
-  tipBg: 'FFFFF3D6',      // 작성 팁 배경(연노랑)
-  textDark: 'FF37352F',   // 진한 텍스트
-  border: 'FFD9E2EC',     // 데이터 그리드 테두리
+  brand: xlsxColor('primary'),     // 헤더 · 타이틀 배경
+  onBrand: xlsxColor('onPrimary'), // 헤더 · 타이틀 글자
+  brandDark: xlsxColor('link'),    // 섹션 제목 글자 · 테두리
+  brandLight: xlsxColor('notice'), // 섹션 헤더 배경
+  cardBg: xlsxColor('plain'),      // 카드 바디 배경
+  tipBg: 'FFFFF3D6',               // 작성 팁 배경(연노랑)
+  textDark: xlsxColor('ink'),      // 본문 글자
+  border: xlsxColor('line'),       // 데이터 그리드 테두리
 };
 
 // 병합된 사각 영역(rowStart~rowEnd, 1~colCount열) 바깥쪽에만 테두리를 둘러 "카드 박스"처럼 보이게 한다.
@@ -8040,7 +8063,7 @@ function styleInfoSheet(sheet, title, sections) {
   sheet.mergeCells(r, 1, r, COLS);
   const titleCell = sheet.getCell(r, 1);
   titleCell.value = title;
-  titleCell.font = { name: '맑은 고딕', bold: true, size: 15, color: { argb: 'FFFFFFFF' } };
+  titleCell.font = { name: '맑은 고딕', bold: true, size: 15, color: { argb: XLSX_STYLE.onBrand } };
   titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XLSX_STYLE.brand } };
   titleCell.alignment = { vertical: 'middle', indent: 1 };
   sheet.getRow(r).height = 32;
@@ -8080,7 +8103,7 @@ function styleInfoSheet(sheet, title, sections) {
 function styleDataSheetHeader(ws, headerRowNum = 1) {
   const row = ws.getRow(headerRowNum);
   row.eachCell(cell => {
-    cell.font = { name: '맑은 고딕', bold: true, size: 11, color: { argb: 'FFFFFFFF' } };
+    cell.font = { name: '맑은 고딕', bold: true, size: 11, color: { argb: XLSX_STYLE.onBrand } };
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XLSX_STYLE.brand } };
     cell.alignment = { vertical: 'middle', horizontal: 'center' };
     cell.border = { bottom: { style: 'medium', color: { argb: XLSX_STYLE.brandDark } } };
@@ -9345,20 +9368,20 @@ function exportHistoryPDF() {
   let html = `<!DOCTYPE html>
   <html><head><meta charset="utf-8"><title>컨택 이력</title><style>
     @page { size: A4; margin: 18mm; }
-    body { font-family: 'Noto Sans CJK KR','Malgun Gothic',sans-serif; color:#222; font-size:11px; padding:16px; }
+    body { font-family: 'Noto Sans CJK KR','Malgun Gothic',sans-serif; color:${SHARED_COLORS.ink}; font-size:11px; padding:16px; }
     h1 { font-size:18px; margin-bottom:4px; }
-    .meta { color:#888; font-size:11px; margin-bottom:20px; }
-    .print-btn { background:#4f7cff; color:#fff; border:none; padding:10px 20px; border-radius:6px; font-size:14px; cursor:pointer; margin-bottom:20px; }
+    .meta { color:${SHARED_COLORS.caption}; font-size:11px; margin-bottom:20px; }
+    .print-btn { background:${SHARED_COLORS.primary}; color:${SHARED_COLORS.onPrimary}; border:none; padding:10px 20px; border-radius:6px; font-size:14px; cursor:pointer; margin-bottom:20px; }
     .company { margin-bottom:14px; page-break-inside:avoid; }
-    .company-name { font-size:13px; font-weight:700; border-bottom:2px solid #333; padding-bottom:4px; margin-bottom:6px; }
+    .company-name { font-size:13px; font-weight:700; border-bottom:2px solid ${SHARED_COLORS.ink}; padding-bottom:4px; margin-bottom:6px; }
     table { width:100%; border-collapse:collapse; font-size:10px; }
-    th, td { border:1px solid #ddd; padding:4px 8px; text-align:left; }
-    th { background:#f0f0f0; font-weight:700; }
+    th, td { border:1px solid ${SHARED_COLORS.line}; padding:4px 8px; text-align:left; }
+    th { background:${SHARED_COLORS.section}; font-weight:700; }
     .badge { display:inline-block; padding:1px 6px; border-radius:4px; font-size:9px; font-weight:700; }
-    .b-visit { background:#dbe7ff; color:#2952cc; }
+    .b-visit { background:${SHARED_COLORS.notice}; color:${SHARED_COLORS.link}; }
     .b-call { background:#d4f7e6; color:#1f9d63; }
     .b-sms { background:#fff0d6; color:#cc8a1f; }
-    .b-unknown { background:#eeeeee; color:#777777; }
+    .b-unknown { background:${SHARED_COLORS.section}; color:${SHARED_COLORS.caption}; }
     @media print { .print-btn { display:none; } }
   </style></head><body>
   <button class="print-btn" onclick="window.print()">🖨️ 인쇄 / PDF로 저장</button>
@@ -10019,42 +10042,29 @@ async function loadRouteFromHistory(id) {
   await calcRoute();
 }
 
+// 구간의 경로를 서버에 한 번에 요청합니다. 길찾기 키는 서버에만 있습니다. 구간마다 { time, dist, path } 이고, 찾지 못한 구간은 null 입니다.
+async function askDirections(pairs) {
+  if (!pairs.length) return [];
+  if (!offlineMode) await ensureSignedIn();
+  const res = await callSheet('directions', { legs: pairs.map(p => [p.from.lng, p.from.lat, p.to.lng, p.to.lat]) });
+  return res && res.ok && Array.isArray(res.legs) ? res.legs : [];
+}
+
 // 구간을 모두 계산한 뒤에 한 번에 그립니다. before 는 경유지를 추가하거나 제외하기 전의 경로이며, 있으면 차이를 함께 알립니다.
 async function drawRouteFromOrigin(origin, job, before) {
-  const REST_KEY = '74494a174ed10a9a831c4ab1c92460a1';
-  const goals = routeStops.slice(), stops = [origin, ...goals], legs = [];
+  const goals = routeStops.slice();
+  // 한 건물의 고객사를 이어서 들르는 구간은 요청하지 않습니다. 길찾기 서버는 5m 이내의 구간에 경로를 주지 않습니다.
+  const pairs = goals.map((to, i) => { const from = i ? goals[i - 1] : origin; return { from, to, same: (i > 0 || !!origin.chosen) && sameMapSpot(from, to) }; });
+  const asked = pairs.filter(p => !p.same), found = await askDirections(asked);
+  if (routeJob !== job) return; // 그사이 초기화하거나 순서를 바꾸거나 새로 계산한 경우입니다
 
-  for (let i = 0; i < stops.length - 1; i++) {
-    const from = stops[i];
-    const to = stops[i+1];
-    let leg = null;
-
-    try {
-      if ((i > 0 || origin.chosen) && sameMapSpot(from, to)) {
-        // 한 건물의 고객사를 이어서 들르는 구간입니다. 길찾기 서버는 5m 이내의 구간에 경로를 주지 않습니다.
-        leg = { points: [from], time: 0, dist: 0 };
-      } else {
-        const url = `https://apis-navi.kakaomobility.com/v1/directions?origin=${from.lng},${from.lat}&destination=${to.lng},${to.lat}&summary=false`;
-        const res = await fetch(url, { headers: { 'Authorization': `KakaoAK ${REST_KEY}` } });
-
-        if (!res.ok) throw new Error('API ' + res.status);
-        const data = await res.json();
-
-        if (!data.routes || !data.routes[0] || data.routes[0].result_code !== 0) throw new Error('route fail');
-        const route = data.routes[0], points = [];
-        route.sections.forEach(section => {
-          section.roads.forEach(road => {
-            for (let j = 0; j < road.vertexes.length; j += 2) points.push({ lat: road.vertexes[j+1], lng: road.vertexes[j] });
-          });
-        });
-        leg = { points: points.length ? points : [from, to], time: route.summary.duration, dist: route.summary.distance };
-      }
-    } catch(e) { leg = null; }
-
-    if (routeJob !== job) return; // 그사이 초기화하거나 순서를 바꾸거나 새로 계산한 경우입니다
-    // 실패한 구간은 직선으로 대신합니다
-    legs.push(leg || { points: [from, to], time: 0, dist: 0, straight: true });
-  }
+  const legs = pairs.map(p => {
+    if (p.same) return { points: [p.from], time: 0, dist: 0 };
+    const leg = found[asked.indexOf(p)], points = [];
+    if (!leg) return { points: [p.from, p.to], time: 0, dist: 0, straight: true }; // 실패한 구간은 직선으로 대신합니다
+    for (let j = 0; j < leg.path.length; j += 2) points.push({ lat: leg.path[j + 1], lng: leg.path[j] });
+    return { points: points.length ? points : [p.from, p.to], time: leg.time, dist: leg.dist };
+  });
 
   const failed = legs.some(l => l.straight), total = key => legs.reduce((n, l) => n + l[key], 0), time = total('time');
   clearRouteLines();
@@ -10076,7 +10086,7 @@ async function drawRouteFromOrigin(origin, job, before) {
     const mins = Math.round(leg.time / 60), mid = Math.floor(path.length / 2);
     const bubble = new kakao.maps.CustomOverlay({
       position: path[mid],
-      content: `<div style="background:${color};color:#fff;border-radius:12px;padding:3px 8px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.3);">${mins}분</div>`,
+      content: `<div style="background:${color};color:var(--white);border-radius:12px;padding:3px 8px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.3);">${mins}분</div>`,
       zIndex: 25
     });
     bubble.setMap(map);
@@ -10089,7 +10099,7 @@ async function drawRouteFromOrigin(origin, job, before) {
     const color = getSegmentColor(i);
     const overlay = new kakao.maps.CustomOverlay({
       position: new kakao.maps.LatLng(s.lat, s.lng),
-      content: `<div style="background:${color};color:#fff;border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);">${i+1}</div>`,
+      content: `<div style="background:${color};color:var(--white);border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;border:2px solid var(--white);box-shadow:0 2px 6px rgba(0,0,0,0.3);">${i+1}</div>`,
       zIndex: 20
     });
     overlay.setMap(map);
